@@ -87,7 +87,8 @@ The bot itself doesn't use AI: hands are dealt by ordinary random shuffles.
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). AI tools are welcome, but you must say if you used one.
+Contributions are welcome, including ones made with AI. If you used AI, please say so in your pull
+request, ideally with the tool and model.
 
 ## Licence
 
