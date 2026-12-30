@@ -1,0 +1,10 @@
+# Installed by deploy/install.sh. Persistent: a backup missed while the machine was off runs at boot.
+[Unit]
+Description=Nightly backup of the Mulligan Bot database
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

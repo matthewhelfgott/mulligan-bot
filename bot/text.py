@@ -1,0 +1,100 @@
+"""What the bot posts in a thread."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+
+import discord
+
+from engine.deal import Board, Hand, HandCounts, Lands, in_order
+from engine.decklist import CardLine, card_lines
+from engine.setup import Check
+from engine.titles import hand_title
+from storage.store import Ballot, MulliganSet
+
+COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
+EMBED_TEXT_MAX = 4096
+BOARDS = {Board.PRE: "Preboard", Board.POST: "Postboard"}
+
+
+def plain(text: str) -> str:
+    """User text without formatting. Mentions never work: the bot allows none."""
+    return discord.utils.escape_markdown(" ".join(text.split()))
+
+
+def block(text: str, room: int = EMBED_TEXT_MAX) -> str:
+    """User text in a code block it can't break out of."""
+    text = text.replace("```", "'''")
+    room -= len("```\n\n```")
+    if len(text) > room:
+        text = text[: room - 1] + "…"
+    return f"```\n{text}\n```"
+
+
+def intro_embed(s: MulliganSet, counts: dict[Board, HandCounts]) -> discord.Embed:
+    parts = [f"**{BOARDS[board]}:** {n.describe()}" for board, n in counts.items()]
+    if s.closed_at:
+        when = f"Voting ended <t:{s.closed_at}:F>."
+    else:
+        when = f"Voting ends <t:{s.ends_at}:F> (<t:{s.ends_at}:R>)."
+    return discord.Embed(
+        title=f"{plain(s.deck_name)} v {plain(s.opponent)}",
+        description=(
+            f"Started by <@{s.owner_id}>. {when}\n\n"
+            + "\n".join(parts)
+            + "\n\nPress **Keep** or **Mulligan** on each hand. You can change your vote until "
+            "voting ends. **Peek** shows you who chose what, and **Show everyone** puts it on the "
+            "hand to talk it over. If you post your reasoning before that, please hide it: "
+            "`||like this||`.\n\n🟩 7 cards · 🟨 6 cards · 🟥 5 cards"
+        ),
+    )
+
+
+def pre_list_embed(check: Check) -> discord.Embed:
+    deck = check.deck
+    text = card_lines(deck.main)
+    if deck.sideboard:
+        text += f"\n\nSideboard\n{card_lines(deck.sideboard)}"
+    return discord.Embed(title=f"Preboard list ({deck.main_count})", description=block(text))
+
+
+def post_list_embed(check: Check) -> discord.Embed:
+    post = check.postboard
+    changes = swap_lines(post.outs, post.ins)
+    total = sum(c.quantity for c in post.main)
+    text = f"{changes}\n\n{card_lines(post.main)}" if changes else card_lines(post.main)
+    return discord.Embed(title=f"Postboard list ({total})", description=block(text))
+
+
+def swap_lines(outs: Iterable[CardLine], ins: Iterable[CardLine]) -> str:
+    return "\n".join(
+        [f"-{c.quantity} {c.name}" for c in outs] + [f"+{c.quantity} {c.name}" for c in ins]
+    )
+
+
+def hand_embed(hand: Hand, opponent: str, lands: Lands) -> discord.Embed:
+    cards = "\n".join(f"- {plain(name)}" for name in in_order(hand.cards, lands))
+    return discord.Embed(
+        title=plain(hand_title(hand, opponent)), description=cards, color=COLORS[hand.size]
+    )
+
+
+def voter_names(ballots: Iterable[Ballot]) -> dict[int, str]:
+    """Everyone's latest name by user ID, with part of the ID if two people share a name."""
+    latest = {b.user_id: b.name for b in sorted(ballots, key=lambda b: b.voted_at)}
+    shared = Counter(latest.values())
+    return {
+        user: " ".join(name.split()) + (f" #{user % 10_000:04d}" if shared[name] > 1 else "")
+        for user, name in latest.items()
+    }
+
+
+def by_choice(
+    ballots: Iterable[Ballot], names: dict[int, str]
+) -> dict[tuple[int, bool], list[str]]:
+    """Names in alphabetical order, by hand and by whether they kept."""
+    found: dict[tuple[int, bool], list[str]] = defaultdict(list)
+    for b in sorted(ballots, key=lambda b: (names[b.user_id].casefold(), b.user_id)):
+        found[b.hand_id, b.keep].append(names[b.user_id])
+    return found

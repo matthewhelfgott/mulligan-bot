@@ -1,0 +1,38 @@
+# Installed by deploy/install.sh, which fills in @USER@, @DIR@ and @DATA@.
+[Unit]
+Description=Mulligan Bot
+# A Raspberry Pi has no clock of its own, so wait until the time is right: votes end by the clock.
+After=network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+# The token and votes are there. If it is a separate volume, never start without it.
+RequiresMountsFor=@DATA@
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python -m bot
+Restart=always
+RestartSec=10
+# A bad setting or token. Restarting can't fix that: correct .env, then start it again.
+RestartPreventExitStatus=78
+# Like Ctrl+C, so that it leaves Discord properly.
+KillSignal=SIGINT
+# Be a good neighbour on a small machine: other programs go first when the processor is busy, and
+# this one is stopped first if memory runs out.
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+OOMScoreAdjust=500
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA@
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

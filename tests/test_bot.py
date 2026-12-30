@@ -1,0 +1,1926 @@
+import asyncio
+import copy
+import gc
+import sqlite3
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from weakref import WeakValueDictionary
+
+import aiohttp
+import discord
+import pytest
+
+from bot import client as bot_client
+from bot import panel
+from bot import voting as voting_module
+from bot.client import MulliganBot
+from bot.config import Config
+from bot.panel import (
+    ChannelPicker,
+    NewSetForm,
+    PanelButton,
+    PlacePicker,
+    TurnsPicker,
+    form_for,
+    name_for,
+    recent_posts,
+    render,
+)
+from bot.permissions import missing
+from bot.poster import Poster
+from bot.results import ThreadButton, closing_view, summary_view
+from bot.resume import ResumeButton
+from bot.voting import PeekButton, ShowVotesButton, VoteButton, vote_view, voted_line
+from engine.sideboard import Postboard
+from tests.fakes import (
+    CHANNEL,
+    DECK,
+    GUILD,
+    OWNER,
+    SWAPS,
+    FakeBot,
+    FakeThread,
+    error,
+    make_forum,
+    press,
+    said,
+)
+
+
+@pytest.fixture
+def bot(tmp_path, monkeypatch):
+    # An edit that failed in an earlier test can keep its entry there for a while.
+    monkeypatch.setattr(voting_module, "_updates", WeakValueDictionary())
+    return FakeBot(tmp_path / "t.db")
+
+
+def draft(bot, deck=DECK, **values):
+    set_id = bot.store.new_draft(
+        guild_id=GUILD,
+        owner_id=OWNER,
+        channel_id=CHANNEL,
+        deck_name="UW Momo",
+        opponent="GW Offense",
+        deck_text=deck,
+        now=int(time.time()),
+    )
+    if values:
+        bot.store.edit_draft(set_id, **values)
+    return bot.store.get(set_id)
+
+
+def button(action, set_id):
+    raw = discord.ui.Button(custom_id=f"mull:panel:{action}:{set_id}")
+    return PanelButton(raw, action, set_id)
+
+
+async def fill(form, it, **values):
+    for name, value in values.items():
+        getattr(form, name).component._value = value
+    await form.on_submit(it)
+
+
+async def created(bot, **values):
+    s = draft(bot, board_text=SWAPS, pre_total=3, pre_six=1, post_total=2, post_five=1, **values)
+    it = press(bot)
+    await button("create", s.id).callback(it)
+    return s.id, it
+
+
+def fields(embed):
+    return {f.name: f.value for f in embed.fields}
+
+
+# ------------------------------------------------------------------------------------- setup
+
+
+async def test_the_form_makes_a_draft_and_shows_the_panel(bot):
+    it = press(bot)
+    await fill(NewSetForm(), it, deck="UW  Momo", opponent="GW Offense", cards=DECK)
+    s = bot.store.get(1)
+    assert (s.status, s.deck_name, s.channel_id, s.pre_total) == ("draft", "UW Momo", CHANNEL, 8)
+    shown = it.edit_original_response.call_args.kwargs
+    assert fields(shown["embed"])["Deck"] == "60 cards + 3 sideboard"
+    bot.channel.create_thread.assert_not_called()
+
+
+async def test_a_bad_paste_is_kept_and_can_be_fixed(bot):
+    it = press(bot)
+    await fill(NewSetForm(), it, deck="A", opponent="B", cards="https://moxfield.com/decks/x")
+    shown = it.edit_original_response.call_args.kwargs
+    assert "That's a link" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert create_disabled(shown["view"])
+    it = press(bot)
+    await fill(form_for("deck", bot.store.get(1)), it, cards=DECK)
+    shown = it.edit_original_response.call_args.kwargs
+    assert "⛔ Fix before posting" not in fields(shown["embed"])
+    assert not create_disabled(shown["view"])
+
+
+def create_disabled(view):
+    return next(i.item.disabled for i in view.children if "create" in i.custom_id)
+
+
+async def test_sideboarding_turns_postboard_hands_on_and_off(bot):
+    s = draft(bot)
+    await fill(form_for("board", s), press(bot), cards=SWAPS)
+    assert bot.store.get(s.id).post_total == 8
+    await fill(form_for("post", bot.store.get(s.id)), press(bot), total="16", six="3", five="")
+    assert bot.store.get(s.id).post.describe() == "16 hands: 13 at 7, 3 at 6"
+    await fill(
+        form_for("board", bot.store.get(s.id)), press(bot), cards="-1 Get Lost\n+1 Seam Rip "
+    )
+    assert bot.store.get(s.id).post_total == 16  # editing keeps the count
+    await fill(form_for("board", bot.store.get(s.id)), press(bot), cards="")
+    assert bot.store.get(s.id).post_total == 0
+
+
+async def test_bad_numbers_are_refused_and_nothing_changes(bot):
+    s = draft(bot)
+    it = press(bot)
+    await fill(form_for("pre", s), it, total="2", six="2", five="1")
+    assert "more than 2" in said(it)
+    it = press(bot)
+    await fill(form_for("names", s), it, time="soon")
+    assert "3 days" in said(it)
+    assert bot.store.get(s.id) == s
+
+
+async def test_the_default_thread_name_follows_the_deck_names(bot):
+    s = draft(bot)
+    await fill(form_for("names", s), press(bot), opponent="Mono Red", thread=name_for(s))
+    s = bot.store.get(s.id)
+    assert name_for(s).startswith("UW Momo v Mono Red - 20")
+    await fill(form_for("names", s), press(bot), thread="Testing", time="12h")
+    s = bot.store.get(s.id)
+    assert (name_for(s), s.vote_hours) == ("Testing", 12)
+    await fill(form_for("names", s), press(bot), opponent="Dimir", thread="Testing")
+    assert name_for(bot.store.get(s.id)) == "Testing"
+
+
+async def test_play_or_draw_is_a_menu_that_shows_the_choice(bot):
+    s = draft(bot)
+    picker = TurnsPicker(s.id)
+    picker.item._values = ["play"]
+    it = press(bot)
+    await picker.callback(it)
+    view = it.edit_original_response.call_args.kwargs["view"]
+    menu = next(i.item for i in view.children if "turns" in i.custom_id)
+    assert [o.label for o in menu.options if o.default] == ["Play / draw: always on the play"]
+    await button("create", s.id).callback(press(bot))
+    assert all(p.hand.on_play for p in bot.store.unsent(s.id) if p.hand)
+
+
+async def test_names_that_were_filled_in_are_listed(bot):
+    s = draft(bot, board_text="-1 Momo\n+1 Seam")
+    embed, _ = render(bot, s, press(bot).user)
+    assert fields(embed)["Names I filled in"] == "Momo → Momo, Friendly Flier\nSeam → Seam Rip"
+    many = Postboard(filled_in=[(f"Short {i}", f"A long name for a card {i}") for i in range(60)])
+    text = panel.filled_in_text(many, 1000)
+    assert len(text) <= 1000 and text.endswith("more, not shown")
+    hidden = int(text.split("…and ")[1].split()[0])
+    assert text.count("→") + hidden == 60
+
+
+async def test_the_old_play_or_draw_button_redraws_the_panel(bot):
+    s, it = draft(bot), press(bot)
+    await button("turns", s.id).callback(it)
+    assert it.edit_original_response.call_args.kwargs["view"]
+
+
+async def test_unknown_cards_are_pointed_out(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    s = draft(bot, deck="59 Plains\n1 Typo Card")
+    it = press(bot)
+    await panel.refresh(it, s.id)
+    notes = fields(it.edit_original_response.call_args.kwargs["embed"])["⚠️ Please check"]
+    assert "Typo Card" in notes
+
+
+async def test_permissions_of_the_bot_and_the_person(bot):
+    s = draft(bot)
+    member = press(bot).user
+    some = discord.Permissions(view_channel=True, send_messages=True)
+    bot.channel.perms["me"] = some
+    problem = fields(render(bot, s, member)[0])["⛔ Fix before posting"]
+    assert "Create Public Threads" in problem and "Send Messages," not in problem
+    bot.channel.perms = {"me": discord.Permissions.all_channel(), OWNER: some}
+    assert "You can't create threads" in fields(render(bot, s, member)[0])["⛔ Fix before posting"]
+    await button("create", s.id).callback(press(bot))
+    assert bot.store.get(s.id).status == "draft"
+
+
+async def test_only_the_owner_and_only_while_a_draft(bot):
+    s = draft(bot)
+    it = press(bot, user_id=501)
+    await button("cancel", s.id).callback(it)
+    assert "expired" in said(it) and bot.store.get(s.id)
+    await button("create", s.id).callback(press(bot))
+    it = press(bot)
+    await button("create", s.id).callback(it)
+    assert "already been created" in said(it)
+    assert bot.poster.queue.qsize() == 1
+
+
+async def test_cancel_deletes_the_draft(bot):
+    s = draft(bot)
+    await button("cancel", s.id).callback(press(bot))
+    assert bot.store.get(s.id) is None
+
+
+def test_old_drafts_are_deleted_but_not_sets(bot):
+    s = draft(bot)
+    assert bot.store.delete_old_drafts(s.created_at) == 0
+    assert bot.store.delete_old_drafts(s.created_at + 1) == 1
+
+
+# ----------------------------------------------------------------------------------- posting
+
+
+async def test_everything_is_posted_in_order_and_quietly(bot):
+    set_id, it = await created(bot)
+    await bot.poster.post(set_id)
+    thread = bot.channel.threads[0]
+    kinds = [t.split(" Hand")[0].split(" (6")[0] for t in thread.titles]
+    assert kinds[0] == "UW Momo v GW Offense"
+    assert [k.split("(")[-1] for k in kinds[1:]] == [
+        "Preboard list", "Pre)", "Pre)", "Pre)", "Postboard list", "Post)", "Post)",
+        "That's every hand",
+    ]  # fmt: skip
+    assert all(m.kw["silent"] is True and "content" not in m.kw for m in thread.messages)
+    assert sum("view" in m.kw for m in thread.messages) == 6
+    assert bot.channel.made_with["auto_archive_duration"] == 10080
+    s = bot.store.get(set_id)
+    assert (s.status, s.thread_id) == ("voting", thread.id) and not bot.store.unsent(set_id)
+    assert str(thread.id) in it.edit_original_response.call_args.kwargs["content"]
+
+
+async def test_hands_list_lands_first_and_match_their_size(bot):
+    set_id, _ = await created(bot)
+    await bot.poster.post(set_id)
+    colors = {"7": 0x78B159, "6": 0xFDCB58, "5": 0xDD2E44}
+    for m in bot.channel.threads[0].messages:
+        if "Hand" in m.embeds[0].title:
+            cards = m.embeds[0].description.split("\n")
+            assert len(cards) == 7
+            assert cards == sorted(cards, key=lambda c: c != "- Plains")
+            assert m.embeds[0].color.value == colors[m.embeds[0].title[2]]
+
+
+@pytest.mark.parametrize("n", [1, 2, 4, 9])
+async def test_a_crash_after_sending_does_not_post_twice(bot, n):
+    set_id, _ = await created(bot)
+    original = bot.channel.create_thread.side_effect
+
+    async def losing(**kw):
+        thread = await original(**kw)
+        thread.lose_reply_at = n
+        return thread
+
+    bot.channel.create_thread.side_effect = losing
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(set_id)
+    await Poster(bot).post(set_id)
+    titles = bot.channel.threads[0].titles
+    assert len(titles) == len(set(titles)) == 9
+    assert len(bot.channel.threads) == 1 and bot.store.get(set_id).status == "voting"
+
+
+async def test_a_crash_before_the_thread_was_saved_reuses_it(bot):
+    set_id, _ = await created(bot)
+    await bot.channel.create_thread(name=bot.store.get(set_id).thread_name)
+    await bot.poster.post(set_id)
+    assert len(bot.channel.threads) == 1
+
+
+async def test_a_second_set_with_the_same_name_gets_its_own_thread(bot):
+    for _ in range(2):
+        set_id, _ = await created(bot)
+        await bot.poster.post(set_id)
+    assert len(bot.channel.threads) == 2
+
+
+async def failing(bot, exc):
+    set_id, it = await created(bot)
+    original = bot.channel.create_thread.side_effect
+
+    async def broken(**kw):
+        thread = await original(**kw)
+        thread.fail[3] = exc
+        return thread
+
+    bot.channel.create_thread.side_effect = broken
+    await bot.poster.post(set_id)
+    return set_id, it
+
+
+async def test_lost_permission_pauses_and_resume_goes_on(bot):
+    set_id, it = await failing(bot, error(discord.Forbidden, 403))
+    assert bot.store.get(set_id).status == "paused"
+    assert "press Resume" in it.edit_original_response.call_args.kwargs["content"]
+    bot.channel.perms[501] = discord.Permissions(view_channel=True)
+    other = press(bot, user_id=501)
+    await ResumeButton(set_id).callback(other)
+    assert "have permission" in said(other)
+    await ResumeButton(set_id).callback(press(bot))
+    await bot.poster.post(set_id)
+    assert len(bot.channel.threads[0].messages) == 9
+
+
+async def test_a_deleted_thread_ends_the_set(bot):
+    set_id, _ = await failing(bot, error(discord.NotFound, 404))
+    assert bot.store.get(set_id).status == "dead"
+
+
+async def test_network_problems_are_retried_for_as_long_as_it_takes(bot, monkeypatch):
+    set_id, _ = await failing(bot, aiohttp.ClientConnectionError())
+    thread, waits = bot.channel.threads[0], []
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(loop, "call_later", lambda wait, f, *args: waits.append((wait, f, args)))
+    for _ in range(20):
+        thread.fail[len(thread.messages)] = OSError()
+        await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "posting"
+    assert waits[0][0] == 60 and waits[-1] == (600, bot.poster.add, (set_id,))
+    monkeypatch.undo()
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "voting"
+
+
+async def test_the_owner_gets_a_dm_when_the_panel_is_gone(bot):
+    set_id, it = await created(bot)
+    it.edit_original_response.side_effect = error(discord.NotFound, 404)
+    bot.channel.create_thread.side_effect = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert "not allowed" in bot.dms.call_args.args[0]
+    assert bot.dms.call_args.kwargs["silent"] is True
+    assert bot.store.get(set_id).status == "paused"
+
+
+async def test_a_network_error_while_telling_the_owner_is_harmless(bot):
+    set_id, it = await created(bot)
+    it.edit_original_response.side_effect = aiohttp.ClientConnectionError()
+    bot.fetch_user.side_effect = aiohttp.ClientConnectionError()
+    bot.channel.create_thread.side_effect = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "paused"
+
+
+async def test_the_queue_takes_up_unfinished_sets_and_survives_errors(bot):
+    first, _ = await created(bot)
+    second, _ = await created(bot)
+    poster = Poster(bot)  # as after a restart
+    real, calls = poster._post, []
+
+    async def flaky(s):
+        calls.append(s.id)
+        if s.id == first:
+            raise RuntimeError("bug")
+        await real(s)
+        done.set()
+
+    done = asyncio.Event()
+    poster._post = flaky
+    poster.start()
+    await asyncio.wait_for(done.wait(), 5)
+    await poster.stop()
+    assert calls == [first, second]
+    assert bot.store.get(first).status == "paused"
+    assert bot.store.get(second).status == "voting"
+
+
+# ------------------------------------------------------------------------------------ voting
+
+
+async def voting(bot):
+    set_id, _ = await created(bot)
+    hand = next(p.hand_id for p in bot.store.unsent(set_id) if p.hand_id)
+    await bot.poster.post(set_id)
+    return set_id, hand, bot.store.get(set_id).thread_id
+
+
+class HandMessage:
+    """One hand's message, changed by whoever presses its buttons."""
+
+    def __init__(self, bot, thread_id):
+        self.bot, self.thread_id = bot, thread_id
+        self.embed, self.view = discord.Embed(title="A hand", description="- Opt", color=5), None
+
+    async def press(self, button, user):
+        it = press(self.bot, user_id=user, channel_id=self.thread_id)
+        rows = [SimpleNamespace(children=self.view.children)] if self.view else []
+        it.message = SimpleNamespace(embeds=[copy.deepcopy(self.embed)], components=rows)
+        await button.callback(it)
+        it.response.edit_message.assert_not_called()
+        if call := it.edit_original_response.call_args:
+            assert set(call.kwargs) == {"embed", "view"}
+            self.embed, self.view = call.kwargs["embed"], call.kwargs["view"]
+            assert (self.embed.title, self.embed.description) == ("A hand", "- Opt")
+            assert self.embed.color.value == 5
+        return it
+
+    @property
+    def toggle(self):
+        return self.view.children[-1]
+
+
+async def test_voting_shows_who_has_voted_on_the_hand_but_not_how(bot):
+    set_id, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    it = await message.press(VoteButton(hand, True), 2)
+    assert message.embed.footer.text == "Voted (1): User 2" and not message.embed.fields
+    it.response.send_message.assert_not_called()  # nothing is added to the thread
+    it.followup.send.assert_not_called()
+    await message.press(VoteButton(hand, False), 1)
+    assert message.embed.footer.text == "Voted (2): User 1, User 2"
+
+    it = await message.press(VoteButton(hand, True), 1)
+    assert said(it) == "Changed your vote to **Keep**."
+    assert message.embed.footer.text == "Voted (2): User 1, User 2"
+    it = await message.press(VoteButton(hand, True), 1)
+    assert said(it) == "Your vote is already **Keep**."
+    assert bot.store.results(set_id)[0].votes.keep == 2
+
+
+async def test_votes_can_be_shown_on_the_hand_and_stay_up_to_date(bot):
+    set_id, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    await message.press(VoteButton(hand, True), 1)
+    await message.press(VoteButton(hand, False), 2)
+    assert message.toggle.item.label == "Show everyone"
+    await message.press(message.toggle, 3)
+
+    def shown():
+        return fields(message.embed)
+
+    assert shown() == {"Keep (1)": "User 1", "Mulligan (1)": "User 2"}
+    assert message.embed.footer.text is None and message.toggle.item.label == "Hide votes"
+    it = await message.press(VoteButton(hand, True), 2)  # a change shows at once
+    assert shown() == {"Keep (2)": "User 1\nUser 2", "Mulligan (0)": "Nobody"}
+    it.followup.send.assert_not_called()
+
+    bot.closer.end(set_id)  # and it still works when voting has ended
+    await message.press(message.toggle, 1)
+    assert not message.embed.fields and message.embed.footer.text == "Voted (2): User 1, User 2"
+    await message.press(ShowVotesButton(hand, True), 1)
+    assert shown()["Keep (2)"] == "User 1\nUser 2"
+    await message.press(ShowVotesButton(hand, True), 2)  # pressed by two people at once
+    assert shown()["Keep (2)"] == "User 1\nUser 2"
+
+
+async def test_votes_can_be_shown_and_hidden_before_anyone_votes(bot):
+    _, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    await message.press(ShowVotesButton(hand, True), 1)
+    assert fields(message.embed) == {"Keep (0)": "Nobody", "Mulligan (0)": "Nobody"}
+    await message.press(message.toggle, 1)
+    assert not message.embed.fields and message.toggle.item.label == "Show everyone"
+
+
+async def test_changing_a_shown_vote_twice_quickly_ends_with_the_last_one(bot):
+    _, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    await message.press(VoteButton(hand, True), 1)
+    await message.press(message.toggle, 1)
+    as_pressed, on_discord = copy.deepcopy(message.embed), []
+
+    async def cast(keep):
+        it = press(bot, user_id=1, channel_id=thread)
+        it.message = SimpleNamespace(embeds=[copy.deepcopy(as_pressed)], components=[])
+
+        async def edit(*, embed, view):
+            await asyncio.sleep(0.01)
+            on_discord.append(fields(embed))
+
+        it.edit_original_response = edit
+        await VoteButton(hand, keep).callback(it)
+
+    first = asyncio.create_task(cast(False))
+    await asyncio.sleep(0.002)
+    await asyncio.gather(first, cast(True))
+    assert on_discord[-1] == {"Keep (1)": "User 1", "Mulligan (0)": "Nobody"}
+
+
+@pytest.mark.parametrize("failure", ["refused", "stuck"])
+async def test_after_a_failed_edit_the_next_in_line_shows_everyone(bot, monkeypatch, failure):
+    monkeypatch.setattr(voting_module, "_EDIT_TIMEOUT_S", 0.03)
+    _, hand, thread = await voting(bot)
+    shown, its = [], [press(bot, user_id=user, channel_id=thread) for user in range(1, 5)]
+
+    async def bad(**kwargs):
+        await asyncio.sleep(0.01 if failure == "refused" else 5)
+        raise error(discord.HTTPException, 400)
+
+    async def good(*, embed, view):
+        shown.append(embed.footer.text)
+
+    for i, it in enumerate(its):
+        it.edit_original_response = good if i else bad
+    await asyncio.gather(*(VoteButton(hand, True).callback(it) for it in its))
+    assert shown == ["Voted (4): User 1, User 2, User 3, User 4"]
+    assert said(its[0]).startswith("Saved your vote")
+    for it in its[1:]:
+        it.followup.send.assert_not_called()
+
+
+async def test_votes_that_could_not_be_shown_stay_hidden(bot):
+    _, hand, thread = await voting(bot)
+    it = press(bot, user_id=1, channel_id=thread)
+    it.edit_original_response.side_effect = error(discord.HTTPException, 400)
+    await ShowVotesButton(hand, True).callback(it)
+    assert "can't change this hand" in said(it) and not bot.store.votes_shown(hand)
+
+
+async def test_peeking_is_private_and_changes_nothing(bot):
+    _, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    await message.press(VoteButton(hand, True), 1)
+    await message.press(VoteButton(hand, False), 2)
+    peek = message.view.children[2]
+    assert peek.item.label == "Peek"
+    it = await message.press(peek, 3)
+    said(it)
+    sent = it.response.send_message.call_args.kwargs
+    assert sent["ephemeral"] is True and sent["embed"].title == "A hand"
+    assert fields(sent["embed"]) == {"Keep (1)": "User 1", "Mulligan (1)": "User 2"}
+    it.edit_original_response.assert_not_called()
+    assert not bot.store.votes_shown(hand) and not message.embed.fields
+    await message.press(message.toggle, 3)  # once everyone sees them, there is nothing to peek at
+    assert [i.item.label for i in message.view.children] == ["Keep", "Mulligan", "Hide votes"]
+    it = press(bot, channel_id=thread + 1)
+    await PeekButton(hand).callback(it)
+    assert "don't have this hand" in said(it)
+
+
+async def test_a_hand_posted_before_the_button_existed_gets_it(bot):
+    _, hand, thread = await voting(bot)
+    message = HandMessage(bot, thread)
+    bot.store.vote(hand, 1, "User 1", True, 1)
+    message.embed.set_footer(text="Voted (1): User 1")
+    await message.press(VoteButton(hand, True), 1)
+    assert message.toggle.item.label == "Show everyone"
+
+
+async def test_showing_votes_only_works_in_the_hands_thread(bot):
+    _, hand, thread = await voting(bot)
+    it = press(bot, channel_id=thread + 1)
+    await ShowVotesButton(hand, True).callback(it)
+    assert "don't have this hand" in said(it) and not bot.store.votes_shown(hand)
+
+
+async def test_many_voters_with_long_names_fit_on_a_hand(bot):
+    _, hand, thread = await voting(bot)
+    for user in range(200):
+        bot.store.vote(hand, user, "*" * 28 + f"{user:04d}", user % 2 == 0, 1)
+    message = HandMessage(bot, thread)
+    await message.press(ShowVotesButton(hand, True), 1)
+    check_embed(message.embed)
+    await message.press(ShowVotesButton(hand, False), 1)
+    assert len(message.embed.footer.text) <= 2048
+
+
+async def test_a_rush_of_votes_is_saved_at_once_and_ends_with_everyone_shown(bot):
+    _, hand, thread = await voting(bot)
+    shown, release = [], asyncio.Event()
+
+    async def cast(user):
+        it = press(bot, user_id=user, channel_id=thread)
+
+        async def edit(*, embed, view):
+            await release.wait()  # Discord is slow
+            shown.append(embed.footer.text)
+
+        it.edit_original_response = edit
+        await VoteButton(hand, True).callback(it)
+        it.response.defer.assert_called_once()
+
+    votes = asyncio.gather(*(cast(user) for user in range(1, 16)))
+    await asyncio.sleep(0.02)
+    assert bot.store.results(1)[0].votes.keep == 15  # nobody waits for someone else's edit
+    release.set()
+    await votes
+    assert shown[-1].startswith("Voted (15): ") and len(shown) <= 2
+    assert not voting_module._updates
+
+
+async def test_the_order_of_names_gives_nothing_away(bot):
+    _, hand, thread = await voting(bot)
+    for when, (user, name, keep) in enumerate(
+        [(1, "Cy", True), (2, "Ann", False), (3, "Di", True), (4, "Bob", False), (5, "a\nb", True)]
+    ):
+        bot.store.vote(hand, user, name, keep, 10 - when)
+    message = HandMessage(bot, thread)
+    await message.press(ShowVotesButton(hand, False), 9)
+    assert message.embed.footer.text == "Voted (5): a b, Ann, Bob, Cy, Di"
+
+
+@pytest.mark.parametrize("broken", ["edit", "embed"])
+async def test_a_vote_that_cannot_be_shown_is_still_saved_and_says_so(bot, broken):
+    set_id, hand, thread = await voting(bot)
+    it = press(bot, user_id=1, channel_id=thread)
+    if broken == "edit":
+        it.edit_original_response.side_effect = error(discord.HTTPException, 400)
+    else:
+        it.message.embeds = []
+    await VoteButton(hand, True).callback(it)
+    assert said(it).startswith("Saved your vote: **Keep**")
+    assert bot.store.results(set_id)[0].votes.keep == 1
+    del it  # the fake error in here holds on to everything it passed through
+    gc.collect()
+    assert not voting_module._updates
+
+
+def test_a_long_list_of_voters_fits():
+    line = voted_line(["x" * 32] * 100)
+    assert len(line) == 2000 and line.startswith("Voted (100): ")
+
+
+async def test_no_votes_after_the_end_or_from_another_thread(bot):
+    set_id, hand, thread = await voting(bot)
+    it = press(bot, channel_id=thread + 1)
+    await VoteButton(hand, True).callback(it)
+    assert "don't have this hand" in said(it)
+    bot.store.update(set_id, ends_at=int(time.time()))
+    it = press(bot, channel_id=thread)
+    await VoteButton(hand, True).callback(it)
+    assert said(it) == "Voting has ended."
+    assert bot.conn.execute("SELECT COUNT(*) FROM votes").fetchone()[0] == 0
+
+
+async def test_a_bug_in_a_button_is_reported_to_the_user(bot):
+    it = press(bot)
+    bot.store.set_of_hand = MagicMock(side_effect=RuntimeError)
+    await VoteButton(1, True).callback(it)
+    assert "Something went wrong" in said(it)
+
+
+# ---------------------------------------------------------------- when Discord or the disk fails
+
+
+async def test_a_failed_reply_to_create_or_resume_does_not_strand_the_set(bot):
+    s = draft(bot)
+    it = press(bot)
+    it.response.edit_message.side_effect = error(discord.NotFound, 404)
+    await button("create", s.id).callback(it)
+    assert bot.poster.queue.get_nowait() == s.id
+    bot.store.update(s.id, status="paused")
+    await ResumeButton(s.id).callback(it)
+    assert bot.poster.queue.get_nowait() == s.id
+
+
+async def test_the_queue_survives_a_full_disk(bot):
+    first, _ = await created(bot)
+    poster, done = Poster(bot), asyncio.Event()
+    real, change = poster._post, bot.store.change_status
+
+    async def flaky(s):
+        if s.id == first:
+            raise RuntimeError
+        await real(s)
+        done.set()
+
+    def full(set_id, *args):
+        if set_id == first:
+            raise sqlite3.OperationalError("database or disk is full")
+        return change(set_id, *args)
+
+    poster._post, bot.store.change_status = flaky, full
+    poster.start()
+    second, _ = await created(bot)
+    poster.add(second)
+    await asyncio.wait_for(done.wait(), 5)
+    await poster.stop()
+
+
+async def test_late_posting_still_gives_the_full_voting_time(bot):
+    set_id, _ = await created(bot)
+    bot.store.update(set_id, ends_at=int(time.time()) - 60)
+    hand = next(p.hand_id for p in bot.store.unsent(set_id) if p.hand_id)
+    await bot.poster.post(set_id)
+    s = bot.store.get(set_id)
+    assert s.ends_at - time.time() == pytest.approx(72 * 3600, abs=5)
+    assert str(s.ends_at) in bot.channel.threads[0].messages[0].embeds[0].description
+    it = press(bot, channel_id=s.thread_id)
+    await VoteButton(hand, True).callback(it)
+    assert it.edit_original_response.call_args.kwargs["embed"].footer.text.startswith("Voted")
+    bot.closer.stop()
+
+
+async def test_reconnecting_tries_paused_sets_again_but_tells_once(bot):
+    set_id, it = await failing(bot, error(discord.Forbidden, 403))
+    it.edit_original_response.reset_mock()
+    poster = bot.poster
+    poster.start()  # connected
+    thread = bot.channel.threads[0]
+    thread.fail[3] = error(discord.Forbidden, 403)
+    await asyncio.sleep(0.05)
+    assert bot.store.get(set_id).status == "paused"
+    poster.start()  # connected again
+    await asyncio.sleep(0.05)
+    assert bot.store.get(set_id).status == "voting"
+    told = [c.kwargs["content"] for c in it.edit_original_response.call_args_list]
+    assert not any("Resume" in text for text in told)
+    await poster.stop()
+
+
+async def test_announcement_channels_are_refused(bot):
+    s = draft(bot)
+    bot.channel.type = discord.ChannelType.news
+    embed, view = render(bot, s, press(bot).user)
+    assert "text channel or a forum" in fields(embed)["⛔ Fix before posting"]
+    assert not view.children[0].item.default_values
+
+
+async def test_scryfall_being_down_is_mentioned(bot):
+    s, it = draft(bot), press(bot)
+    bot.cards._fetch.side_effect = aiohttp.ClientConnectionError()
+    await panel.refresh(it, s.id)
+    notes = fields(it.edit_original_response.call_args.kwargs["embed"])["⚠️ Please check"]
+    assert "couldn't reach Scryfall" in notes
+
+
+async def test_nonces_fit_and_nothing_is_kept_for_finished_sets(bot):
+    set_id, _ = await created(bot)
+    await bot.poster.post(set_id)
+    nonces = [m.kw["nonce"] for m in bot.channel.threads[0].messages]
+    assert len(set(nonces)) == len(nonces)
+    assert len(f"{2**63:x}-{10**8:x}") <= 25
+    assert not bot.poster.panels and not bot.poster._timers and not bot.poster._retries
+
+
+# ------------------------------------------------------------------------------ ending and summary
+
+
+async def thread_press(bot, action, set_id, **who):
+    it = press(bot, channel_id=bot.store.get(set_id).thread_id, **who)
+    if who.pop("mod", None):
+        it.permissions = discord.Permissions(manage_threads=True)
+    ends = bot.store.get(set_id).ends_at if action == "endnow" else None
+    await ThreadButton(action, set_id, ends).callback(it)
+    return it
+
+
+async def test_voting_ends_on_time_with_a_quiet_summary(bot):
+    set_id, hand, thread_id = await voting(bot)
+    for user, keep in ((1, True), (2, True), (3, False)):
+        await VoteButton(hand, keep).callback(press(bot, user_id=user, channel_id=thread_id))
+    bot.store.update(set_id, ends_at=int(time.time()))
+    bot.closer.schedule()
+    await asyncio.sleep(0.05)
+    assert bot.store.get(set_id).status == "closing"
+    await bot.poster.post(bot.poster.queue.get_nowait() and set_id)
+    thread = bot.channel.threads[0]
+    posts = thread.messages[9:]
+    assert [m.embeds[0].title for m in posts] == [
+        "Results: UW Momo v GW Offense",
+        "Results: preboard",
+        "Results: postboard",
+    ]
+    assert all(m.kw["silent"] is True for m in posts)
+    overall = posts[0].embeds[0]
+    assert overall.description == "**5 hands: 1 keep, 0 mulligan, 4 with no votes**"
+    assert f"/{GUILD}/{thread_id}/1002): 2 keep, 1 mulligan" in fields(overall)["Closest votes"]
+    assert "    2    1    Keep\n" in posts[1].embeds[0].description
+    assert "Voting ended" in thread.messages[0].embeds[0].description
+    assert bot.store.get(set_id).status == "closed" and bot.store.next_end() is None
+    for message in posts:
+        check_embed(message.embeds[0])
+
+
+async def test_votes_ended_while_the_bot_was_off_are_closed_at_start(bot):
+    set_id, _, _ = await voting(bot)
+    bot.closer.stop()
+    bot.store.update(set_id, ends_at=1)
+    closer = type(bot.closer)(bot)
+    closer.schedule()
+    await asyncio.sleep(0.05)
+    assert bot.store.get(set_id).status == "closing"
+
+
+async def test_a_crash_during_the_summary_goes_on_without_repeats(bot):
+    set_id, _, _ = await voting(bot)
+    bot.closer.end(set_id)
+    thread = bot.channel.threads[0]
+    thread.lose_reply_at = 11
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(set_id)
+    await Poster(bot).post(set_id)
+    assert len(thread.messages) == 12 and bot.store.get(set_id).status == "closed"
+
+
+async def test_a_summary_that_was_paused_resumes_as_a_summary(bot):
+    set_id, hand, thread_id = await voting(bot)
+    bot.closer.end(set_id)
+    bot.channel.threads[0].fail[9] = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "paused"
+    it = press(bot, channel_id=thread_id)
+    await VoteButton(hand, True).callback(it)
+    assert said(it) == "Voting has ended."
+    assert bot.poster.resume(set_id)
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "closed"
+
+
+async def test_ending_early_asks_first_and_checks_who(bot):
+    set_id, _, _ = await voting(bot)
+    it = await thread_press(bot, "end", set_id, user_id=501)
+    assert "Only the person" in said(it)
+    it = await thread_press(bot, "end", set_id)
+    assert "End voting for everyone" in said(it) and bot.store.get(set_id).status == "voting"
+    it = await thread_press(bot, "endnow", set_id, user_id=501)
+    assert bot.store.get(set_id).status == "voting"
+    it = press(bot, user_id=502, channel_id=bot.store.get(set_id).thread_id)
+    it.permissions = discord.Permissions(manage_threads=True)
+    await ThreadButton("endnow", set_id, bot.store.get(set_id).ends_at).callback(it)
+    assert bot.store.get(set_id).status == "closing"
+    await thread_press(bot, "endnow", set_id)
+    assert bot.poster.queue.qsize() == 2  # the set itself, and one summary
+
+
+async def test_ending_is_refused_while_posting(bot):
+    set_id, _ = await failing(bot, error(discord.Forbidden, 403))
+    it = await thread_press(bot, "end", set_id)
+    assert "press Resume" in said(it) and it.response.send_message.call_args.kwargs["view"]
+
+
+async def test_summary_so_far_shows_every_hand(bot):
+    set_id, hand, _ = await voting(bot)
+    for user in range(1, 8):
+        bot.store.vote(hand, user, "V", True, 1)
+    it = await thread_press(bot, "summary", set_id)
+    said(it)
+    text = it.response.send_message.call_args.kwargs["embed"].description
+    assert "    7    0    Keep" in text and text.count("No votes") == 4
+    table = text.split("```")[1].strip().splitlines()
+    assert max(map(len, table)) <= 26  # a phone fits about 31
+
+
+async def test_who_voted_what(bot):
+    set_id, hand, thread_id = await voting(bot)
+    for user, keep in ((2, False), (1, True), (3, True), (3, False)):
+        await VoteButton(hand, keep).callback(press(bot, user_id=user, channel_id=thread_id))
+    it = await thread_press(bot, "voters", set_id, user_id=77)
+    said(it)
+    first, *rest = it.response.send_message.call_args.kwargs["embed"].description.split("\n")[:4]
+    assert f"[(Pre) 01](https://discord.com/channels/{GUILD}/{thread_id}/1002)" in first
+    assert rest == ["Keep (1): User 1", "Mulligan (2): User 2 · User 3", rest[2]]
+    assert "(Pre) 02" in rest[2]
+
+
+async def test_many_names_go_on_several_pages(bot):
+    set_id, _, _ = await voting(bot)
+    results = bot.store.results(set_id)
+    for r in results:
+        for user in range(60):
+            bot.store.vote(r.id, user, "*" * 32, bool(user % 2), 1)
+    it = await thread_press(bot, "voters", set_id)
+    calls = it.response.send_message.call_args_list + it.followup.send.call_args_list
+    pages = [c.kwargs["embed"] for c in calls]
+    assert len(pages) > 1 and all(c.kwargs["ephemeral"] for c in calls)
+    for page in pages:
+        check_embed(page)
+    assert sum(p.description.count("**[(") for p in pages) == 5
+
+
+async def test_the_summary_adds_up(bot):
+    """Checked against counts worked out here, not with the bot's own code."""
+    set_id, _, _ = await voting(bot)
+    results = bot.store.results(set_id)
+    for i, r in enumerate(results):  # 4-0, 3-1, 2-2, 1-3, 0-4
+        for user in range(4):
+            bot.store.vote(r.id, user, "V", user < 4 - i, 1)
+    outcome = ["keep", "keep", "split", "mulligan", "mulligan"]
+
+    def line(pick):
+        kinds = [o for o, r in zip(outcome, results, strict=True) if pick(r.hand)]
+        text = f"{kinds.count('keep')} keep, {kinds.count('mulligan')} mulligan"
+        return text + (f", {kinds.count('split')} split" if "split" in kinds else "")
+
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    embed = bot.channel.threads[0].messages[9].embeds[0]
+    got = fields(embed)
+    assert embed.description == "**5 hands: 2 keep, 2 mulligan, 1 split**"
+    assert got["By board"] == (
+        f"Preboard: {line(lambda h: h.board == 'pre')}\n"
+        f"Postboard: {line(lambda h: h.board == 'post')}"
+    )
+    assert got["By hand size"] == "\n".join(
+        f"{n} cards: {line(lambda h, n=n: h.size == n)}" for n in (7, 6, 5)
+    )
+    assert got["Play or draw"] == (
+        f"On the play: {line(lambda h: h.on_play)}\nOn the draw: {line(lambda h: not h.on_play)}"
+    )
+    lands = sorted({r.hand.cards.count("Plains") for r in results})
+    if len(lands) > 1:
+        assert got["By lands in hand"].split("\n") == [
+            f"{n} lands: {line(lambda h, n=n: h.cards.count('Plains') == n)}" for n in lands
+        ]
+    assert got["Unanimous"] == "(Pre) 01, (Post) 02"
+    assert got["Closest votes"].startswith("[(Pre) 03]") and got["Closest votes"].count("\n") == 0
+
+
+async def test_only_the_set_that_is_due_ends_and_the_timer_goes_on(bot):
+    ids = []
+    for _ in range(3):
+        set_id, _, _ = await voting(bot)
+        ids.append(set_id)
+    now = int(time.time())
+    for set_id, ends in zip(ids, (now + 5000, now, now + 900), strict=True):
+        bot.store.update(set_id, ends_at=ends)
+    bot.closer.schedule()
+    await asyncio.sleep(0.05)
+    assert [bot.store.get(i).status for i in ids] == ["voting", "closing", "voting"]
+    left = bot.closer._timer.when() - asyncio.get_running_loop().time()
+    assert left == pytest.approx(900, abs=3)
+    bot.closer.stop()
+
+
+async def test_the_timer_is_set_by_posting_and_survives_errors(bot):
+    set_id, _, _ = await voting(bot)
+    assert bot.closer._timer is not None
+    bot.store.update(set_id, ends_at=1)
+    bot.store.end_voting = MagicMock(side_effect=sqlite3.OperationalError)
+    bot.closer._check()
+    left = bot.closer._timer.when() - asyncio.get_running_loop().time()
+    assert left == pytest.approx(60, abs=1)
+    bot.closer.stop()
+
+
+async def test_a_paused_summary_can_be_retried_from_the_thread(bot):
+    set_id, _, _ = await voting(bot)
+    bot.closer.end(set_id)
+    bot.channel.threads[0].fail[9] = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert "trying to post the summary again" in said(await thread_press(bot, "end", set_id))
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "closed"
+
+
+async def test_recovery_finds_its_message_behind_a_long_chat(bot):
+    set_id, _, _ = await voting(bot)
+    thread = bot.channel.threads[0]
+    thread.chat(300)
+    bot.closer.end(set_id)
+    thread.lose_reply_at = len(thread.messages) + 1
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(set_id)
+    await Poster(bot).post(set_id)
+    titles = [m.embeds[0].title for m in thread.messages if m.embeds]
+    assert titles.count("Results: UW Momo v GW Offense") == 1
+
+
+async def test_a_failed_intro_edit_is_tried_again(bot):
+    set_id, _ = await created(bot)
+    original = bot.channel.create_thread.side_effect
+
+    async def broken(**kw):
+        thread = await original(**kw)
+        thread.fail_edit.append(aiohttp.ClientConnectionError())
+        return thread
+
+    bot.channel.create_thread.side_effect = broken
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "posting"
+    await bot.poster.stop()
+    await bot.poster.post(set_id)
+    s = bot.store.get(set_id)
+    assert s.status == "voting"
+    assert str(s.ends_at) in bot.channel.threads[0].messages[0].embeds[0].description
+
+
+async def test_buttons_only_work_in_their_own_thread(bot):
+    set_id, _, _ = await voting(bot)
+    for action in ("summary", "voters", "more", "end"):
+        it = press(bot, channel_id=1)
+        await ThreadButton(action, set_id).callback(it)
+        assert "don't have this set" in said(it)
+
+
+# ------------------------------------------------------------------------------------ more hands
+
+
+async def ask_more(bot, set_id, board, total, six="0", five="0", swaps=None, user_id=OWNER):
+    """Fill in the form. Returns the interaction, and the button to confirm with, if any."""
+    it = await thread_press(bot, "more", set_id, user_id=user_id)
+    form = it.response.send_modal.call_args.args[0]
+    form.board.component._values = [board]
+    values = {"total": total, "six": six, "five": five}
+    if swaps is not None:
+        values["swaps"] = swaps
+    it = press(bot, user_id=user_id, channel_id=bot.store.get(set_id).thread_id)
+    await fill(form, it, **values)
+    call = it.response.send_message.call_args or it.followup.send.call_args
+    view = call.kwargs.get("view")
+    return it, view and view.children[0]
+
+
+async def test_more_hands_continue_the_numbers_and_the_vote(bot):
+    set_id, hand, thread_id = await voting(bot)
+    bot.store.vote(hand, 1, "V", True, 1)
+    bot.store.update(set_id, ends_at=int(time.time()) + 60)
+    it, confirm = await ask_more(bot, set_id, "pre", "4", six="1")
+    assert "4 hands: 3 at 7, 1 at 6" in said(it) and bot.store.get(set_id).status == "voting"
+    await confirm.callback(press(bot, channel_id=thread_id))
+    assert "still posting" in said(await thread_press(bot, "more", set_id))
+    await bot.poster.post(set_id)
+    messages = bot.channel.threads[0].messages
+    new = [m.embeds[0].title for m in messages[9:]]
+    assert [t.split("Hand ")[1][:2] for t in new[:4]] == ["04", "05", "06", "07"]
+    assert new[4:] == ["That's every hand"]
+    old = messages[8]
+    assert old.kw["view"] is None and "added below" in old.embeds[0].description
+    assert "7 hands: 5 at 7, 2 at 6" in messages[0].embeds[0].description
+    s = bot.store.get(set_id)
+    assert s.status == "voting" and s.ends_at - time.time() == pytest.approx(72 * 3600, abs=5)
+    assert bot.store.results(set_id)[0].votes.keep == 1
+    bot.closer.stop()
+
+
+async def test_a_closed_set_opens_again_and_gets_a_second_full_summary(bot):
+    set_id, hand, thread_id = await voting(bot)
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    _, confirm = await ask_more(bot, set_id, "post", "2")
+    await confirm.callback(press(bot, channel_id=thread_id))
+    await bot.poster.post(set_id)
+    it = press(bot, channel_id=thread_id)
+    await VoteButton(hand, True).callback(it)
+    assert it.edit_original_response.call_args.kwargs["embed"].footer.text.startswith("Voted")
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    titles = bot.channel.threads[0].titles
+    assert titles.count("Results: postboard") == 2 and titles.count("Postboard list (60)") == 1
+    last = [m for m in bot.channel.threads[0].messages if "v GW" in (m.embeds[0].title or "")][-1]
+    assert last.embeds[0].description.startswith("**7 hands")
+    bot.closer.stop()
+
+
+async def test_the_first_postboard_hands_can_come_later(bot):
+    s = draft(bot, pre_total=2)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, confirm = await ask_more(bot, s.id, "post", "3")
+    assert "need sideboarding" in said(it) and confirm is None
+    it, confirm = await ask_more(bot, s.id, "post", "3", swaps="-1 Opt\n+1 Seam Rip")
+    assert "Opt is not in the main deck" in said(it) and confirm is None
+    assert bot.store.get(s.id).board_text == ""
+    _, confirm = await ask_more(bot, s.id, "post", "3", swaps=SWAPS)
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    await bot.poster.post(s.id)
+    titles = bot.channel.threads[0].titles[5:]
+    assert titles[0] == "Postboard list (60)" and "(Post) Hand 01" in titles[1]
+    form = (await thread_press(bot, "more", s.id)).response.send_modal.call_args.args[0]
+    assert form.swaps is None  # the posted list is settled
+    bot.closer.stop()
+
+
+async def test_hands_are_never_added_twice(bot):
+    set_id, _, thread_id = await voting(bot)
+    _, first = await ask_more(bot, set_id, "pre", "1")
+    _, second = await ask_more(bot, set_id, "pre", "1", user_id=501)
+    for user, confirm in ((OWNER, first), (501, second), (OWNER, first)):
+        await confirm.callback(press(bot, user_id=user, channel_id=thread_id))
+        await bot.poster.post(set_id)
+    assert len(bot.store.results(set_id)) == 6
+    bot.closer.stop()
+
+
+async def test_postboard_hands_come_from_the_postboard_deck(bot):
+    s = draft(bot, deck="4 Opt\n56 Plains\nSideboard\n4 Duress", turns="play")
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, confirm = await ask_more(bot, s.id, "post", "30", swaps="-4 Opt\n+4 Duress")
+    assert "-4 Opt" in said(it)
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [r.hand for r in bot.store.results(s.id) if r.hand.board == "post"]
+    cards = [name for h in hands for name in h.cards]
+    assert len(hands) == 30 and "Duress" in cards and "Opt" not in cards
+    assert all(h.on_play for h in hands)
+    bot.closer.stop()
+
+
+async def test_nobody_deals_from_sideboarding_they_did_not_see(bot):
+    s = draft(bot, pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    thread_id = bot.store.get(s.id).thread_id
+    _, first = await ask_more(bot, s.id, "post", "1", swaps="-1 Get Lost\n+1 Seam Rip")
+    _, second = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Seam Rip", user_id=7)
+    it = press(bot, channel_id=thread_id)
+    await first.callback(it)
+    assert "sideboarding was changed" in it.response.edit_message.call_args.kwargs["content"]
+    assert len(bot.store.results(s.id)) == 1
+    await second.callback(press(bot, user_id=7, channel_id=thread_id))
+    assert len(bot.store.results(s.id)) == 2
+    bot.closer.stop()
+
+
+async def test_typed_sideboarding_that_is_not_used_is_mentioned(bot):
+    s = draft(bot, pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, _ = await ask_more(bot, s.id, "pre", "1", swaps=SWAPS)
+    assert "don't use the sideboarding" in said(it)
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="60 Plains")
+    assert confirm is None
+    bot.closer.stop()
+
+
+async def test_warnings_about_the_postboard_deck_are_shown(bot):
+    s = draft(bot, deck="60 Plains", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, _ = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Opt")
+    assert "were not checked" in said(it)
+    bot.closer.stop()
+
+
+async def test_misspelled_cards_are_pointed_out_when_adding_hands(bot):
+    s = draft(bot, deck="60 Plains", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Typo Card")
+    assert "Scryfall doesn't know: Typo Card" in said(it) and confirm
+    bot.cards._fetch.side_effect = aiohttp.ClientConnectionError()
+    it, _ = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Shock")
+    assert "couldn't reach Scryfall" in said(it)
+    bot.closer.stop()
+
+
+async def test_a_settled_postboard_list_gets_no_spelling_advice(bot):
+    s = draft(bot, deck="60 Plains", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    thread_id = bot.store.get(s.id).thread_id
+    _, confirm = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Typo Card")
+    await confirm.callback(press(bot, channel_id=thread_id))
+    await bot.poster.post(s.id)
+    it, confirm = await ask_more(bot, s.id, "post", "1")
+    assert "Scryfall doesn't know" not in said(it) and confirm
+    bot.closer.stop()
+
+
+async def test_preboard_hands_do_not_depend_on_the_sideboarding(bot):
+    s = draft(bot, pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    thread_id = bot.store.get(s.id).thread_id
+    _, confirm = await ask_more(bot, s.id, "pre", "2")
+    await ask_more(bot, s.id, "post", "1", swaps=SWAPS)
+    await confirm.callback(press(bot, channel_id=thread_id))
+    assert len(bot.store.results(s.id)) == 3
+    bot.closer.stop()
+
+
+async def test_the_answer_waits_for_scryfall_and_checks_the_set_again(bot):
+    s = draft(bot, deck="60 Plains", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, _ = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Opt")
+    it.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    it.response.send_message.assert_not_called()
+
+    async def meanwhile(names):
+        bot.store.update(s.id, status="posting")
+        return await FakeBot.scryfall(names)
+
+    bot.cards._fetch.side_effect = meanwhile
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+1 Shock")
+    assert "still posting" in said(it) and confirm is None
+    bot.closer.stop()
+
+
+async def test_a_vote_that_ended_meanwhile_is_not_opened_by_surprise(bot):
+    set_id, _, thread_id = await voting(bot)
+    _, before = await ask_more(bot, set_id, "pre", "1")
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    it = press(bot, channel_id=thread_id)
+    await before.callback(it)
+    assert "ended since you asked" in it.response.edit_message.call_args.kwargs["content"]
+    assert bot.store.get(set_id).status == "closed"
+    _, after = await ask_more(bot, set_id, "pre", "1")
+    await after.callback(press(bot, channel_id=thread_id))
+    assert bot.store.get(set_id).status == "posting"
+
+
+async def test_adding_hands_says_when_it_opens_a_finished_vote_again(bot):
+    set_id, _, _ = await voting(bot)
+    it, _ = await ask_more(bot, set_id, "pre", "1")
+    assert "opens it again" not in said(it)
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    it, _ = await ask_more(bot, set_id, "pre", "1")
+    assert "opens it again" in said(it)
+    bot.closer.stop()
+
+
+async def test_a_fixed_permission_can_be_checked_again(bot):
+    s = draft(bot)
+
+    def labels(view):
+        return [getattr(i, "label", None) or getattr(i.item, "label", None) for i in view.children]
+
+    assert "Check again" not in labels(render(bot, s, press(bot).user)[1])
+    bot.channel.perms["me"] = discord.Permissions(view_channel=True)
+    embed, view = render(bot, s, press(bot).user)
+    assert "Check again" in labels(view)
+    bot.channel.perms["me"] = discord.Permissions.all_channel()
+    it = press(bot)
+    await button("check", s.id).callback(it)
+    assert "Check again" not in labels(it.edit_original_response.call_args.kwargs["view"])
+
+
+async def test_hands_can_be_added_to_an_archived_thread(bot):
+    set_id, _, thread_id = await voting(bot)
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    thread = bot.channel.threads[0]
+    thread.archived = True
+    _, confirm = await ask_more(bot, set_id, "pre", "1")
+    await confirm.callback(press(bot, channel_id=thread_id))
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "voting"
+    assert "added below" in thread.messages[8].embeds[0].description
+    bot.closer.stop()
+
+
+async def test_someone_elses_paused_hands_can_be_resumed(bot):
+    set_id, _, thread_id = await voting(bot)
+    _, confirm = await ask_more(bot, set_id, "pre", "1", user_id=7)
+    helper = press(bot, user_id=7, channel_id=thread_id)
+    await confirm.callback(helper)
+    bot.channel.threads[0].fail[9] = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert "press Resume" in helper.edit_original_response.call_args.kwargs["content"]
+    assert "press Resume" in bot.dms.call_args.args[0]  # the owner hears about it too
+    assert "press Resume" in said(await thread_press(bot, "more", set_id, user_id=8))
+    await ResumeButton(set_id).callback(press(bot, user_id=8, channel_id=thread_id))
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "voting"
+    bot.closer.stop()
+
+
+async def test_the_thread_limit_and_permission_are_checked_again_on_confirming(bot):
+    set_id, _, thread_id = await voting(bot)  # 5 hands
+    for total in ("30", "25"):
+        _, confirm = await ask_more(bot, set_id, "pre", total)
+        bot.channel.perms[7] = discord.Permissions(view_channel=True)
+        it = press(bot, user_id=7, channel_id=thread_id)
+        await confirm.callback(it)
+        assert "have permission to add" in said(it)
+        await confirm.callback(press(bot, channel_id=thread_id))
+        await bot.poster.post(set_id)
+    assert len(bot.store.results(set_id)) == 60
+    it, confirm = await ask_more(bot, set_id, "pre", "1")
+    assert "won't fit" in said(it) and confirm is None
+    bot.closer.stop()
+
+
+async def test_people_are_told_apart_by_their_latest_names(bot):
+    set_id, hand, _ = await voting(bot)
+    bot.store.vote(hand, 11, "Old", True, 1)
+    bot.store.vote(hand + 1, 11, "Sam", True, 2)
+    bot.store.vote(hand, 12, "Sam", True, 3)
+    bot.store.vote(hand, 13, "Before", True, 4)
+    bot.store.vote(hand, 13, "After", True, 5)
+    it = await thread_press(bot, "voters", set_id)
+    text = it.response.send_message.call_args.kwargs["embed"].description
+    assert "Keep (3): After · Sam #0011 · Sam #0012\n" in text and "Old" not in text
+    bot.closer.stop()
+
+
+async def test_more_hands_have_limits_and_need_permission(bot):
+    set_id, _, _ = await voting(bot)
+    assert "too many at once" in said((await ask_more(bot, set_id, "pre", "31"))[0])
+    assert "more than" in said((await ask_more(bot, set_id, "pre", "1", six="2"))[0])
+    bot.channel.perms[501] = discord.Permissions(view_channel=True)
+    assert "have permission to add" in said(await thread_press(bot, "more", set_id, user_id=501))
+    bot.closer.stop()
+
+
+async def test_an_old_confirmation_cannot_end_an_extended_vote(bot):
+    set_id, _, thread_id = await voting(bot)
+    bot.store.update(set_id, ends_at=int(time.time()) + 60)
+    it = await thread_press(bot, "end", set_id)
+    yes = it.response.send_message.call_args.kwargs["view"].children[0]
+    _, confirm = await ask_more(bot, set_id, "pre", "1")
+    await confirm.callback(press(bot, channel_id=thread_id))
+    await bot.poster.post(set_id)
+    it = press(bot, channel_id=thread_id)
+    await yes.callback(it)
+    assert "voting goes on" in it.response.edit_message.call_args.kwargs["content"]
+    assert bot.store.get(set_id).status == "voting"
+    bot.closer.stop()
+
+
+async def test_the_biggest_summary_fits(bot):
+    s = draft(
+        bot, board_text=SWAPS, pre_total=15, pre_six=5, pre_five=5, post_total=15, post_six=5,
+        deck_name="*" * 60, opponent="_" * 60,
+    )  # fmt: skip
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    for i, r in enumerate(bot.store.results(s.id), 1):
+        for user in range(10 + i % 3):
+            bot.store.vote(i, user, "V", bool(user % 2) if i % 2 else True, 1)
+        assert r.message_id
+    bot.closer.end(s.id)
+    await bot.poster.post(s.id)
+    assert len(bot.channel.threads[0].messages) == 37
+    for message in bot.channel.threads[0].messages:
+        check_embed(message.embeds[0])
+    bot.closer.stop()
+
+
+# ---------------------------------------------------------------------------- Discord's limits
+
+
+async def test_the_biggest_panel_and_posts_fit_discords_limits(bot):
+    junk = "\n".join(f"*_~ not a card {i} ~_*" for i in range(150))
+    long = "x" * 60
+    s = draft(bot, deck=DECK + "\n" + junk[:3900], deck_name="*" * 60, opponent="_" * 60)
+    s = s if s.deck_name != "UW Momo" else s
+    bot.store.edit_draft(s.id, board_text=junk[:3900], thread_name=long)
+    embed, view = render(bot, bot.store.get(s.id), press(bot).user)
+    check_embed(embed)
+    assert len(view.to_components()) == 4
+    for action in ("names", "deck", "board", "pre", "post"):
+        assert 1 <= len(form_for(action, bot.store.get(s.id)).to_dict()["components"]) <= 5
+
+
+async def test_long_names_fit_in_every_post(bot):
+    set_id, _ = await created(bot, deck_name="*" * 60, opponent="_" * 60)
+    await bot.poster.post(set_id)
+    for message in bot.channel.threads[0].messages:
+        check_embed(message.embeds[0])
+
+
+def check_embed(embed):
+    assert len(embed.title or "") <= 256 and len(embed.description or "") <= 4096
+    assert len(embed.fields) <= 25 and len(embed) <= 6000
+    assert all(1 <= len(f.value) <= 1024 and len(f.name) <= 256 for f in embed.fields)
+
+
+async def test_the_real_client_registers_everything(bot):
+    client = MulliganBot(Config("token"), bot.conn)
+    client.register()
+    (command,) = client.tree.get_commands()
+    assert command.to_dict(client.tree)["name"] == "mulligan"
+    patterns = client._connection._view_store._dynamic_items
+    s = draft(bot)
+    views = [vote_view(5), render(bot, s, press(bot).user)[1]]
+    views += [closing_view(3), summary_view(3)]
+    in_forum = draft(bot, channel_id=bot.forum.id)
+    views.append(render(bot, in_forum, press(bot).user)[1])
+    assert picker_in(views[-1])
+    extra = ["mull:resume:1", "mull:thread:endnow:1:9", "mull:deal:1:post:8:2:1:16:0a1b2c"]
+    extra.append("mull:deal:1:post:8:2:1:16:0a1b2c:ended")
+    ids = [i.custom_id for view in views for i in view.children] + extra
+    for custom_id in ids:
+        assert sum(bool(p.fullmatch(custom_id)) for p in patterns) == 1
+    assert client.intents.value == discord.Intents(guilds=True).value
+
+
+def test_config(tmp_path, monkeypatch):
+    for name in ("DISCORD_TOKEN", "DEV_GUILD_ID", "DB_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    env = tmp_path / ".env"
+    with pytest.raises(ValueError, match="DISCORD_TOKEN"):
+        Config.load(env)
+    env.write_text("# x\nDISCORD_TOKEN='abc'\nDEV_GUILD_ID=12\nDB_PATH=\n")
+    config = Config.load(env)
+    assert (config.token, config.dev_guild_id, config.db_path.name) == ("abc", 12, "mulligan.db")
+    assert "abc" not in repr(config)
+    env.write_text("DISCORD_TOKEN=abc\nDEV_GUILD_ID=my server")
+    with pytest.raises(ValueError, match="DEV_GUILD_ID"):
+        Config.load(env)
+
+
+# -------------------------------------------------------------------------------------- cards
+
+
+async def test_cards_are_asked_about_once_and_failures_are_not_remembered(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    fetch = bot.cards._fetch
+    fetch.side_effect = aiohttp.ClientConnectionError()
+    assert not await bot.cards.learn(["Plains"])
+    assert bot.cards.lands(["Plains"]) == {} and bot.cards.unknown(["Plains"]) == []
+    fetch.side_effect = bot.scryfall
+    assert await bot.cards.learn(["Plains", "Opt", "Typo"])
+    fetch.reset_mock()
+    assert await bot.cards.learn(["Plains", "opt", "Typo"])
+    fetch.assert_not_called()
+    assert bot.cards.lands(["Plains", "Opt", "Typo"]) == {"plains": True, "opt": False}
+    assert bot.cards.unknown(["Opt", "Typo"]) == ["Typo"]
+
+
+async def test_big_lists_are_asked_in_parts(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    bot.cards._fetch = AsyncMock(side_effect=bot.scryfall)
+    assert await bot.cards.learn([f"Card {i}" for i in range(160)])
+    assert bot.cards._fetch.call_count == 3
+
+
+def test_a_card_is_a_land_if_its_front_is():
+    from bot.cards import match_up
+
+    asked = {"a": "A", "b": "B", "c": "C", "nope": "Nope"}
+    reply = {
+        "not_found": [{"name": "Nope"}],
+        "data": [
+            {"name": "A // A2", "type_line": "Sorcery // Land"},
+            {"name": "B", "type_line": "Land // Land"},
+            {"name": "Printed Differently", "type_line": "Artifact Land"},
+        ],
+    }
+    assert match_up(asked, reply) == {"a": False, "b": True, "c": True, "nope": None}
+
+
+async def test_arenas_own_names_are_found_but_typos_are_not_hidden(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    bot.cards._fetch_named = AsyncMock(
+        return_value={
+            "name": "Sandman, Shifting Scoundrel",
+            "printed_name": "Typo Stormsoul",
+            "type_line": "Legendary Creature",
+        }
+    )
+    assert await bot.cards.learn(["Typo Stormsoul", "Typo Stormsole"])
+    assert bot.cards.unknown(["Typo Stormsoul", "Typo Stormsole"]) == ["Typo Stormsole"]
+
+
+# ------------------------------------------------------------------------------------- forums
+
+
+def forum_post(bot, name="UW Momo", *, chat=3):
+    """A post that people already use to talk about a deck."""
+    thread = FakeThread(8500 + len(bot.forum.threads), name, bot.forum.id)
+    thread.owner_id = 77
+    thread.first_id = 1000 * (2 + len(bot.forum.threads))
+    thread.chat(chat)
+    bot.forum.threads.append(thread)
+    return thread
+
+
+async def pick(bot, set_id, value, user_id=OWNER):
+    picker = PlacePicker(set_id)
+    picker.item._values = [value]
+    it = press(bot, user_id=user_id)
+    await picker.callback(it)
+    return it
+
+
+def picker_in(view):
+    return next((i.item for i in view.children if isinstance(i, PlacePicker)), None)
+
+
+async def start_in(bot, channel):
+    form, it = NewSetForm(), press(bot)
+    it.channel = channel
+    await fill(form, it, deck="UW Momo", opponent="GW Offense", cards=DECK)
+    set_id = bot.conn.execute("SELECT MAX(id) FROM sets").fetchone()[0]
+    return bot.store.get(set_id), it.edit_original_response.call_args.kwargs
+
+
+def thread_in(parent, thread):
+    channel = MagicMock(spec=discord.Thread)
+    channel.id, channel.parent = thread.id, parent
+    return channel
+
+
+async def test_starting_in_a_forum_post_offers_that_post_first(bot):
+    post, other = forum_post(bot), forum_post(bot, "Mono Red")
+    s, shown = await start_in(bot, thread_in(bot.forum, post))
+    assert (s.channel_id, s.thread_id) == (bot.forum.id, post.id)
+    options = picker_in(shown["view"]).options
+    assert [(o.label, o.default) for o in options] == [
+        ("New post", False),
+        ("UW Momo", True),
+        ("Mono Red", False),
+    ]
+    assert fields(shown["embed"])["Where"] == f"In the post <#{post.id}>"
+    assert "**Post hands**" in shown["embed"].description
+    assert len(shown["view"].to_components()) == 5
+
+    await pick(bot, s.id, "new")
+    assert bot.store.get(s.id).thread_id is None
+    await pick(bot, s.id, str(other.id))
+    assert bot.store.get(s.id).thread_id == other.id
+    it = await pick(bot, s.id, "new", user_id=77)
+    assert "expired" in said(it) and bot.store.get(s.id).thread_id == other.id
+
+
+async def test_a_thread_in_a_text_channel_still_gets_a_new_thread_beside_it(bot):
+    s, shown = await start_in(bot, thread_in(bot.channel, FakeThread(7777, "Chat")))
+    assert (s.channel_id, s.thread_id) == (CHANNEL, None)
+    assert picker_in(shown["view"]) is None
+
+
+async def test_hands_go_into_an_existing_forum_post(bot):
+    post = forum_post(bot)
+    s = draft(bot, channel_id=bot.forum.id, thread_id=post.id, pre_total=2)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    bot.forum.create_thread.assert_not_called()
+    assert len(post.messages) == 3 + 5 and post.name == "UW Momo"
+    s = bot.store.get(s.id)
+    assert (s.status, s.thread_id) == ("voting", post.id)
+    hand = bot.store.results(s.id)[0]
+    it = press(bot, channel_id=post.id)
+    await VoteButton(hand.id, True).callback(it)
+    assert bot.store.results(s.id)[0].votes.keep == 1
+    bot.closer.stop()
+
+
+async def test_a_new_forum_post_starts_with_the_intro(bot):
+    s = draft(bot, channel_id=bot.forum.id, pre_total=2)
+    embed, view = render(bot, s, press(bot).user)
+    assert "**Create post**" in embed.description and "Name of the new post" in fields(embed)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    [thread] = bot.forum.threads
+    assert thread.titles[0] == "UW Momo v GW Offense" and len(thread.messages) == 5
+    assert bot.forum.made_with["silent"] is True and bot.forum.made_with["applied_tags"] == []
+    assert not bot.store.unsent(s.id)
+    assert "Voting ends" in thread.messages[0].embeds[0].description
+    bot.closer.stop()
+
+
+async def test_a_forum_post_lost_in_a_crash_is_found_again(bot):
+    s = draft(bot, channel_id=bot.forum.id, pre_total=2)
+    await button("create", s.id).callback(press(bot))
+    make = bot.forum.create_thread.side_effect
+
+    async def crash(**kw):
+        await make(**kw)
+        raise KeyboardInterrupt
+
+    bot.forum.create_thread.side_effect = crash
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(s.id)
+    await bot.poster.post(s.id)
+    [thread] = bot.forum.threads
+    assert len(thread.messages) == 5 and len(set(thread.titles)) == 5
+    bot.closer.stop()
+
+
+async def test_a_forum_that_requires_a_tag_asks_for_one(bot):
+    tags = [(1, "Testing", False), (2, "Official", True)]
+    bot.forum = make_forum(bot.guild, tags=tags, require_tag=True)
+    s = draft(bot, channel_id=bot.forum.id)
+    embed, view = render(bot, s, press(bot).user)
+    assert "needs a tag" in fields(embed)["⛔ Fix before posting"]
+    options = picker_in(view).options
+    assert [(o.label, o.default) for o in options] == [("New post, tagged Testing", False)]
+    await pick(bot, s.id, options[0].value)
+    s = bot.store.get(s.id)
+    assert "⛔ Fix before posting" not in fields(render(bot, s, press(bot).user)[0])
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    assert [t.name for t in bot.forum.made_with["applied_tags"]] == ["Testing"]
+    bot.closer.stop()
+
+    bot.forum = make_forum(bot.guild, tags=tags[1:], require_tag=True)
+    s = draft(bot, channel_id=bot.forum.id)
+    embed, view = render(bot, s, press(bot).user)
+    assert "only moderators" in fields(embed)["⛔ Fix before posting"] and not picker_in(view)
+
+
+async def test_changing_the_channel_forgets_the_post(bot):
+    post = forum_post(bot)
+    s = draft(bot, channel_id=bot.forum.id, thread_id=post.id)
+    for channel, expected in ((bot.forum.id, post.id), (CHANNEL, None), (bot.forum.id, None)):
+        picker = ChannelPicker(s.id)
+        picker.item._values = [SimpleNamespace(id=channel)]
+        await picker.callback(press(bot))
+        s = bot.store.get(s.id)
+        assert (s.channel_id, s.thread_id) == (channel, expected)
+
+
+async def test_forum_permissions_and_locked_posts(bot):
+    post = forum_post(bot)
+    s = draft(bot, channel_id=bot.forum.id, thread_id=post.id)
+
+    def problem(s=s):
+        return fields(render(bot, s, press(bot).user)[0]).get("⛔ Fix before posting", "")
+
+    def allow(who, **changes):
+        perms = discord.Permissions.all_channel()
+        perms.update(**changes)
+        bot.forum.perms[who] = perms
+
+    assert problem() == ""
+    post.locked = True
+    assert problem() == ""  # both have Manage Threads here
+    for who in ("me", OWNER):
+        allow(who, manage_threads=False)
+        assert "is locked" in problem()
+        allow(who)
+    post.locked = False
+    allow("me", send_messages=False, create_public_threads=False)
+    assert "Create Posts" in problem() and "Threads" not in problem()
+    allow("me", create_public_threads=False)
+    assert problem() == ""
+
+    new = draft(bot, channel_id=bot.forum.id)
+    allow(OWNER, send_messages=False)  # may write in posts, but not create them
+    assert problem() == "" and "can't create posts" in problem(new)
+    allow(OWNER, send_messages_in_threads=False)
+    assert "can't write in posts" in problem() and problem(new) == ""
+
+
+async def test_adding_hands_in_a_forum_needs_writing_in_posts(bot):
+    post, (first, _) = await two_sets(bot)
+    await bot.poster.post(first)
+    bot.forum.perms[501] = discord.Permissions(view_channel=True, send_messages_in_threads=True)
+    bot.forum.perms[502] = discord.Permissions(view_channel=True, create_public_threads=True)
+    for user, allowed in ((501, True), (502, False)):
+        it = press(bot, user_id=user, channel_id=post.id)
+        await ThreadButton("more", first).callback(it)
+        assert it.response.send_modal.called is allowed
+    bot.closer.stop()
+
+
+async def test_only_posts_of_the_chosen_forum_can_be_picked(bot):
+    s = draft(bot, channel_id=bot.forum.id)
+    old, elsewhere = forum_post(bot, "Old deck"), forum_post(bot, "Another forum's")
+    old.archived, elsewhere.parent_id = True, 21
+    for value in (str(elsewhere.id), str(CHANNEL), "4242"):
+        it = await pick(bot, s.id, value)
+        assert "can't post there" in said(it) and bot.store.get(s.id).thread_id is None
+    it = await pick(bot, s.id, str(old.id))
+    assert bot.store.get(s.id).thread_id == old.id
+    options = picker_in(it.edit_original_response.call_args.kwargs["view"]).options
+    assert options[1].label == "Old deck" and options[1].default
+    bot.store.update(s.id, thread_id=elsewhere.id)
+    embed, _ = render(bot, bot.store.get(s.id), press(bot).user)
+    assert "Choose a post in" in fields(embed)["⛔ Fix before posting"]
+
+
+async def test_the_post_menu_keeps_to_discords_limits(bot):
+    for i in range(40):
+        forum_post(bot, f"{i:02d} " + "x" * 97).last_message_id = i + 1
+    bot.forum.threads[1].locked = bot.forum.threads[39].archived = True
+    chosen = bot.forum.threads[0]
+    s = draft(bot, channel_id=bot.forum.id, thread_id=chosen.id)
+    posts = await recent_posts(bot.forum)
+    embed, view = render(bot, s, press(bot).user, posts=posts)
+    options = picker_in(view).options
+    assert len(options) == 25 and sum(o.default for o in options) == 1
+    assert options[1].value == str(chosen.id) and options[1].default
+    assert options[2].label.startswith("38 ")  # then the one used last
+    assert not {"01", "39"} & {o.label[:2] for o in options[2:]}
+    assert "can't list every post" in fields(embed)["⚠️ Please check"]
+
+
+@pytest.mark.parametrize("trouble", ["refused", "network", "slow"])
+async def test_the_menu_uses_what_it_knows_when_discord_does_not_answer(bot, monkeypatch, trouble):
+    monkeypatch.setattr(panel, "_ASK_TIMEOUT_S", 0.02)
+    forum_post(bot)
+
+    async def fail():
+        if trouble == "slow":
+            await asyncio.sleep(5)
+        raise error(discord.DiscordServerError, 500) if trouble == "refused" else OSError
+
+    bot.guild.active_threads.side_effect = fail
+    s = draft(bot, channel_id=bot.forum.id)
+    it = press(bot)
+    await panel.refresh(it, s.id)
+    options = picker_in(it.edit_original_response.call_args.kwargs["view"]).options
+    assert [o.label for o in options] == ["New post", "UW Momo"]
+
+
+async def test_tags_count_towards_the_menus_limit(bot):
+    tags = [(i, f"Tag {i}", False) for i in range(5)]
+    bot.forum = make_forum(bot.guild, tags=tags, require_tag=True)
+    for i in range(20):
+        forum_post(bot, str(i))
+    s = draft(bot, channel_id=bot.forum.id)
+
+    async def notes():
+        embed, _ = render(bot, s, press(bot).user, posts=await recent_posts(bot.forum))
+        return fields(embed).get("⚠️ Please check", "")
+
+    assert "every post" not in await notes()
+    forum_post(bot, "One more")
+    assert "every post" in await notes()
+
+
+async def test_an_archived_post_is_checked_when_it_is_picked(bot):
+    s, old = draft(bot, channel_id=bot.forum.id), forum_post(bot, "Old deck")
+    old.archived = old.locked = True
+    perms = discord.Permissions.all_channel()
+    perms.update(manage_threads=False)
+    bot.forum.perms[OWNER] = perms
+    assert "can't post there" in said(await pick(bot, s.id, str(old.id)))
+    old.locked, fetch = False, bot.guild.fetch_channel
+
+    async def meanwhile(channel_id):
+        bot.store.update(s.id, channel_id=CHANNEL)
+        return await fetch(channel_id)
+
+    bot.guild.fetch_channel = meanwhile
+    assert "can't post there" in said(await pick(bot, s.id, str(old.id)))
+    assert bot.store.get(s.id).thread_id is None
+
+
+async def test_a_lost_list_is_told_apart_by_its_text(bot):
+    post, (first, second) = await two_sets(bot)
+    bot.store.update(second, deck_text="60 Plains")
+    post.lose_reply_at = 3 + 2  # the first set's list
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(first)
+    await bot.poster.post(second)
+    await bot.poster.post(first)
+    assert len(post.messages) == 3 + 10
+    bot.closer.stop()
+
+
+async def test_archived_posts_are_offered_after_the_active_ones(bot):
+    old, new = forum_post(bot, "Old"), forum_post(bot, "New")
+    old.archived = True
+    assert [t.name for t in await recent_posts(bot.forum)] == ["New", "Old"]
+    new.auto_archive_duration = 24 * 60
+    s = draft(bot, channel_id=bot.forum.id, thread_id=new.id)
+    embed, _ = render(bot, s, press(bot).user)
+    assert "archives this post after 1 day" in fields(embed)["⚠️ Please check"]
+    s = draft(bot, channel_id=bot.forum.id, thread_id=new.id, vote_hours=24)
+    assert "⚠️ Please check" not in fields(render(bot, s, press(bot).user)[0])
+
+
+async def test_which_channels_can_hold_a_set(bot):
+    kinds = ChannelPicker(1).item.channel_types
+    assert set(kinds) == {discord.ChannelType.text, discord.ChannelType.forum}
+    s = draft(bot, channel_id=bot.forum.id)
+    bot.forum.type = discord.ChannelType.media
+    embed, view = render(bot, s, press(bot).user)
+    assert "text channel or a forum" in fields(embed)["⛔ Fix before posting"]
+    assert picker_in(view) is None
+
+
+async def test_an_existing_post_keeps_its_name(bot):
+    post = forum_post(bot)
+    s = draft(bot, channel_id=bot.forum.id, thread_id=post.id)
+    form = form_for("names", s)
+    assert form.thread is None and len(form.children) == 3
+    await fill(form, press(bot), opponent="Mono Red", time="2 days")
+    s = bot.store.get(s.id)
+    assert (s.opponent, s.vote_hours, s.thread_name) == ("Mono Red", 48, None)
+
+
+async def test_a_new_posts_first_message_is_saved_as_the_intro(bot):
+    s = draft(bot, channel_id=bot.forum.id, pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    thread = await bot.poster._thread(bot.store.get(s.id))
+    assert bot.store.last_message(s.id, "intro") == thread.messages[0].id
+
+
+async def two_sets(bot):
+    post, ids = forum_post(bot), []
+    for opponent in ("GW Offense", "GW Offense"):
+        s = draft(
+            bot,
+            channel_id=bot.forum.id,
+            thread_id=post.id,
+            pre_total=2,
+            opponent=opponent,
+            turns="play",  # so that both sets have hands with the same titles
+        )
+        await button("create", s.id).callback(press(bot))
+        ids.append(s.id)
+    return post, ids
+
+
+async def test_two_sets_in_one_post_do_not_mix(bot):
+    post, (first, second) = await two_sets(bot)
+    post.fail[3 + 2] = error(discord.Forbidden, 403)  # the first stops after its list
+    await bot.poster.post(first)
+    assert bot.store.get(first).status == "paused"
+    await bot.poster.post(second)
+    assert bot.poster.resume(first)
+    await bot.poster.post(first)
+    saved = [
+        bot.conn.execute("SELECT message_id FROM posts WHERE set_id = ?", (i,)).fetchall()
+        for i in (first, second)
+    ]
+    mine, theirs = ({row[0] for row in rows} for rows in saved)
+    assert len(mine) == len(theirs) == 5 and not mine & theirs
+    assert len(post.messages) == 3 + 10  # every hand of both was posted
+    bot.closer.stop()
+
+
+async def test_a_lost_reply_is_never_taken_for_another_sets_hand(bot):
+    post, (first, second) = await two_sets(bot)
+    post.lose_reply_at = 3 + 3  # the first set's first hand arrives, but the bot doesn't know
+    with pytest.raises(KeyboardInterrupt):
+        await bot.poster.post(first)
+    await bot.poster.post(second)
+    await bot.poster.post(first)
+    assert len(post.messages) == 3 + 10
+    by_id = {m.id: m for m in post.messages}
+    for set_id in (first, second):
+        for hand in bot.store.results(set_id):
+            vote = by_id[hand.message_id].kw["view"].children[0]
+            assert vote.hand_id == hand.id
+    bot.closer.stop()
+
+
+async def test_more_asks_which_set_when_a_post_has_several(bot):
+    post, ids = await two_sets(bot)
+    more = bot_client.more.callback
+    for set_id in ids:
+        await bot.poster.post(set_id)
+    draft(bot, channel_id=bot.forum.id, thread_id=post.id)  # not posted, so not offered
+    it = press(bot, channel_id=post.id)
+    await more(it)
+    assert "Which set" in said(it)
+    buttons = it.response.send_message.call_args.kwargs["view"].children
+    assert [b.set_id for b in buttons] == ids[::-1] and "UW Momo v GW" in buttons[0].item.label
+    it = press(bot, channel_id=post.id)
+    await buttons[1].callback(it)
+    assert it.response.send_modal.call_args.args[0].set_id == ids[0]
+    bot.store.update(ids[1], status="dead")
+    it = press(bot, channel_id=post.id)
+    await more(it)
+    assert it.response.send_modal.call_args.args[0].set_id == ids[0]
+    it = press(bot, channel_id=CHANNEL)
+    await more(it)
+    assert "Use this in a thread" in said(it)
+    bot.closer.stop()
+
+
+async def test_whoever_ends_voting_hears_when_the_summary_cannot_be_posted(bot):
+    set_id, _, thread_id = await voting(bot)
+    moderator = press(bot, user_id=77, channel_id=thread_id)
+    moderator.permissions = discord.Permissions(manage_threads=True)
+    await ThreadButton("endnow", set_id, bot.store.get(set_id).ends_at).callback(moderator)
+    thread = bot.channel.threads[0]
+    thread.fail[len(thread.messages)] = error(discord.Forbidden, 403)
+    await bot.poster.post(set_id)
+    assert bot.store.get(set_id).status == "paused"
+    told = moderator.edit_original_response.call_args.kwargs
+    assert "not allowed to post" in told["content"] and told["view"].children
+
+    bot.poster.panels.clear()  # as after a restart
+    thread.fail[len(thread.messages)] = error(discord.Forbidden, 403)
+    again = press(bot, user_id=77, channel_id=thread_id)
+    again.permissions = discord.Permissions(manage_threads=True)
+    again.response.send_message.side_effect = lambda *a, **k: calls.append(bot.poster.queue.qsize())
+    calls, waiting = [], bot.poster.queue.qsize()
+    await ThreadButton("end", set_id).callback(again)
+    await bot.poster.post(set_id)
+    assert "not allowed to post" in again.edit_original_response.call_args.kwargs["content"]
+    assert calls == [waiting]  # answered before it was queued
+    assert bot.poster.queue.qsize() == waiting + 1
+    moderator = again
+    assert bot.poster.resume(set_id)
+    await bot.poster.post(set_id)
+    assert "Done" in moderator.edit_original_response.call_args.kwargs["content"]
+    assert bot.store.get(set_id).status == "closed"
+
+
+async def test_results_say_which_of_several_sets_they_are_for(bot):
+    post, (first, second) = await two_sets(bot)
+    for set_id in (first, second):
+        await bot.poster.post(set_id)
+    for set_id in (first, second):
+        bot.closer.end(set_id)
+        await bot.poster.post(set_id)
+    by_id = {m.id: m for m in post.messages}
+    for set_id in (first, second):
+        embed = by_id[bot.store.last_message(set_id, "summary")].embeds[0]
+        assert f"/{post.id}/{bot.store.last_message(set_id, 'intro')})" in embed.description
+    bot.closer.stop()
+
+
+async def test_a_single_sets_results_have_no_such_link(bot):
+    set_id, _, _ = await voting(bot)
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    summary = bot.store.last_message(set_id, "summary")
+    [message] = [m for m in bot.channel.threads[0].messages if m.id == summary]
+    assert "start of this set" not in message.embeds[0].description
+
+
+def test_embed_links_is_not_blamed_for_missing_send_messages():
+    perms = discord.Permissions.all_channel()
+    perms.update(send_messages=False, embed_links=False)
+    needs = ("send_messages", "embed_links")
+    assert missing(perms, needs) == ["Send Messages"]
+    perms.update(send_messages=True)
+    assert missing(perms, needs) == ["Embed Links"]
+
+
+async def test_the_panel_has_the_same_order_everywhere(bot):
+    def order(channel_id):
+        view = render(bot, draft(bot, channel_id=channel_id), press(bot).user)[1]
+        return [row["components"][0]["custom_id"].split(":")[1:3] for row in view.to_components()]
+
+    text, forum = ([a if a != "panel" else b for a, b in order(c)] for c in (CHANNEL, bot.forum.id))
+    assert text == ["channel", "turns", "names", "create"]
+    assert forum == ["channel", "place", "turns", "names", "create"]

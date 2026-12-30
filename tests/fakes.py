@@ -1,0 +1,215 @@
+"""Just enough of Discord to run the bot's code. Components, embeds and errors are the real ones."""
+
+from __future__ import annotations
+
+import itertools
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+from bot.cards import Cards
+from bot.closer import Closer
+from bot.poster import Poster
+from storage import db
+from storage.store import Store
+
+BOT_ID, OWNER, CHANNEL, GUILD = 1, 500, 10, 99
+DECK = (
+    "4 Momo, Friendly Flier\n3 Practiced Offense\n1 Get Lost\n52 Plains\n\n"
+    "Sideboard\n1 Practiced Offense\n2 Seam Rip"
+)
+SWAPS = "-1 Get Lost\n+1 Seam Rip"
+
+
+def error(kind, status):
+    return kind(SimpleNamespace(status=status, reason="test"), "test")
+
+
+class FakeThread:
+    __class__ = discord.Thread  # for isinstance
+
+    def __init__(self, thread_id, name, parent_id=CHANNEL):
+        self.parent_id, self.auto_archive_duration = parent_id, 7 * 24 * 60
+        self.id, self.name, self.owner_id = thread_id, name, BOT_ID
+        self.created_at = discord.utils.utcnow()
+        self.messages: list = []
+        self.first_id = 1000
+        self.fail: dict[int, Exception] = {}  # by how many messages were sent before
+        self.archived = self.locked = False
+        self.last_message_id = None
+        self.fail_edit: list[Exception] = []
+        self.lose_reply_at: int | None = None  # the message arrives but the bot crashes
+
+    async def send(self, **kw):
+        if exc := self.fail.pop(len(self.messages), None):
+            raise exc
+        message = SimpleNamespace(
+            id=self.first_id + len(self.messages),
+            author=SimpleNamespace(id=BOT_ID),
+            embeds=[kw["embed"]],
+            kw=kw,
+            components=[SimpleNamespace(children=kw["view"].children)] if kw.get("view") else [],
+        )
+        self.messages.append(message)
+        self.archived = False  # posting opens it again
+        if self.lose_reply_at == len(self.messages):
+            self.lose_reply_at = None
+            raise KeyboardInterrupt
+        return message
+
+    async def history(self, limit, after=None, oldest_first=None):
+        found = [m for m in self.messages if after is None or m.id > after.id]
+        if oldest_first is None:  # as discord.py does
+            oldest_first = after is not None
+        for message in (found if oldest_first else found[::-1])[:limit]:
+            yield message
+
+    def get_partial_message(self, message_id):
+        async def edit(*, embed, **kw):
+            if self.archived:
+                raise error(discord.HTTPException, 400)
+            if self.fail_edit:
+                raise self.fail_edit.pop()
+            message = next(m for m in self.messages if m.id == message_id)
+            message.embeds = [embed]
+            message.kw |= kw
+
+        return SimpleNamespace(edit=edit)
+
+    def chat(self, n):
+        for _ in range(n):
+            who = SimpleNamespace(id=OWNER)
+            self.messages.append(
+                SimpleNamespace(id=1000 + len(self.messages), author=who, embeds=[], kw={})
+            )
+
+    @property
+    def titles(self):
+        return [m.embeds[0].title for m in self.messages]
+
+
+def make_channel(guild, channel_id=CHANNEL, perms=None):
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.id, channel.guild, channel.mention = channel_id, guild, f"<#{channel_id}>"
+    channel.perms = {"me": discord.Permissions.all_channel()}
+    channel.permissions_for.side_effect = lambda who: channel.perms.get(
+        "me" if who is guild.me else who.id, discord.Permissions.all_channel()
+    )
+    channel.threads, channel.type = [], discord.ChannelType.text
+    ids = itertools.count(7000)
+
+    async def create_thread(*, name, **kw):
+        thread = FakeThread(next(ids), name)
+        channel.threads.append(thread)
+        channel.made_with = kw
+        return thread
+
+    channel.create_thread = AsyncMock(side_effect=create_thread)
+    return channel
+
+
+def make_forum(guild, channel_id=20, tags=(), require_tag=False):
+    """A forum. Its posts are threads that start with a message whose ID is the thread's."""
+    forum = MagicMock(spec=discord.ForumChannel)
+    forum.id, forum.guild, forum.mention = channel_id, guild, f"<#{channel_id}>"
+    forum.type, forum.threads = discord.ChannelType.forum, []
+    forum.perms = {"me": discord.Permissions.all_channel()}
+    forum.permissions_for.side_effect = lambda who: forum.perms.get(
+        "me" if who is guild.me else who.id, discord.Permissions.all_channel()
+    )
+    forum.available_tags = [
+        SimpleNamespace(id=i, name=name, moderated=moderated) for i, name, moderated in tags
+    ]
+    forum.get_tag.side_effect = lambda i: next(t for t in forum.available_tags if t.id == i)
+    forum.flags = SimpleNamespace(require_tag=require_tag)
+
+    async def create_thread(*, name, embed, **kw):
+        thread = FakeThread(8000 + len(forum.threads), name, channel_id)
+        forum.threads.append(thread)
+        forum.made_with = kw
+        return thread, await thread.send(embed=embed, silent=kw["silent"])
+
+    forum.create_thread = AsyncMock(side_effect=create_thread)
+    active = lambda: [t for t in forum.threads if not t.archived]  # noqa: E731
+    guild.get_thread = lambda i: next((t for t in active() if t.id == i), None)
+    guild.active_threads = AsyncMock(side_effect=lambda: [*active(), FakeThread(1, "Elsewhere")])
+
+    async def fetch_channel(channel_id):
+        if found := next((t for t in forum.threads if t.id == channel_id), None):
+            return found
+        raise error(discord.NotFound, 404)
+
+    async def archived_threads(*, limit):
+        for thread in [t for t in forum.threads if t.archived][:limit]:
+            yield thread
+
+    guild.fetch_channel, forum.archived_threads = fetch_channel, archived_threads
+    return forum
+
+
+class FakeBot:
+    def __init__(self, path):
+        self.conn = db.connect(path)
+        db.migrate(self.conn)
+        self.store = Store(self.conn)
+        self.cards = Cards(self.store)
+        self.cards._fetch = AsyncMock(side_effect=self.scryfall)
+        self.cards._fetch_named = AsyncMock(return_value=None)
+        self.user = SimpleNamespace(id=BOT_ID)
+        self.guild = SimpleNamespace(id=GUILD, me=SimpleNamespace(id=BOT_ID))
+        self.channel = make_channel(self.guild)
+        self.forum = make_forum(self.guild)
+        self.guild.get_channel = self.get_top_channel
+        self.dms = AsyncMock()
+        self.fetch_user = AsyncMock(return_value=SimpleNamespace(send=self.dms))
+        self.fetch_channel = AsyncMock(side_effect=error(discord.NotFound, 404))
+        self.poster = Poster(self)
+        self.closer = Closer(self)
+
+    def get_top_channel(self, channel_id):
+        return next((c for c in (self.channel, self.forum) if c.id == channel_id), None)
+
+    def get_channel(self, channel_id):
+        for channel in (self.channel, self.forum, *self.channel.threads, *self.forum.threads):
+            if channel.id == channel_id:
+                return channel
+        return None
+
+    @staticmethod
+    async def scryfall(names):
+        names = list(names)
+        return {
+            "not_found": [{"name": n} for n in names if n.startswith("Typo")],
+            "data": [
+                {"name": n, "type_line": "Basic Land — Plains" if n == "Plains" else "Instant"}
+                for n in names
+                if not n.startswith("Typo")
+            ],
+        }
+
+
+def press(bot, user_id=OWNER, channel_id=CHANNEL):
+    """An interaction from a user in a channel."""
+    it = MagicMock()
+    it.client, it.guild, it.guild_id = bot, bot.guild, GUILD
+    it.user = SimpleNamespace(id=user_id, guild=bot.guild, display_name=f"User {user_id}")
+    it.channel, it.channel_id = SimpleNamespace(id=channel_id), channel_id
+    done = []
+    it.response.is_done.side_effect = lambda: bool(done)
+    for name in ("send_message", "send_modal", "defer", "edit_message"):
+        setattr(it.response, name, AsyncMock(side_effect=lambda *a, **k: done.append(1)))
+    it.followup.send = AsyncMock()
+    it.message = SimpleNamespace(
+        embeds=[discord.Embed(title="A hand", description="- Opt", color=5)], components=[]
+    )
+    it.edit_original_response = AsyncMock()
+    it.permissions = discord.Permissions.none()
+    return it
+
+
+def said(it):
+    """The private reply to an interaction."""
+    call = it.response.send_message.call_args or it.followup.send.call_args
+    assert call.kwargs["ephemeral"] is True
+    return call.args[0]

@@ -1,0 +1,117 @@
+"""The Discord client."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import time
+
+import discord
+from discord import app_commands
+
+from bot.cards import Cards
+from bot.closer import Closer
+from bot.config import Config
+from bot.more import DealButton, open_more_form
+from bot.panel import DRAFT_LIFE_S, ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
+from bot.poster import Poster
+from bot.results import MAX_CHOICES, ThreadButton, choose_set_view
+from bot.resume import ResumeButton
+from bot.ui import reply, report
+from bot.voting import PeekButton, ShowVotesButton, VoteButton
+from storage.store import Store
+
+log = logging.getLogger(__name__)
+
+mulligan = app_commands.Group(
+    name="mulligan", description="Deal opening hands and vote on them", guild_only=True
+)
+
+
+@mulligan.command(name="new", description="Deal opening hands into a thread to vote on")
+async def new(interaction: discord.Interaction) -> None:
+    await interaction.response.send_modal(NewSetForm())
+
+
+@mulligan.command(name="more", description="Deal more hands into this thread")
+async def more(interaction: discord.Interaction) -> None:
+    sets = interaction.client.store.in_thread(interaction.channel_id)
+    if not sets:
+        await reply(interaction, "Use this in a thread where I posted hands with `/mulligan new`.")
+    elif len(sets) == 1:
+        await open_more_form(interaction, sets[0])
+    else:
+        text = "Which set gets more hands?"
+        if len(sets) > MAX_CHOICES:
+            text += (
+                f" These are the {MAX_CHOICES} newest. For an older one, press **Deal more hands** "
+                "under its hands."
+            )
+        await reply(interaction, text, view=choose_set_view(sets))
+
+
+class MulliganBot(discord.Client):
+    def __init__(self, config: Config, conn: sqlite3.Connection) -> None:
+        # Only servers, channels and threads: no messages, no members, and nothing kept in memory
+        # that isn't used. User text must never mention anyone.
+        super().__init__(
+            intents=discord.Intents(guilds=True),
+            allowed_mentions=discord.AllowedMentions.none(),
+            member_cache_flags=discord.MemberCacheFlags.none(),
+            chunk_guilds_at_startup=False,
+            max_messages=None,
+        )
+        self.config = config
+        self.store = Store(conn)
+        self.cards = Cards(self.store)
+        self.poster = Poster(self)
+        self.closer = Closer(self)
+        self.tree = app_commands.CommandTree(self)
+        self.tree.on_error = self.on_command_error
+
+    def register(self) -> None:
+        """Commands, and the buttons that keep working after a restart. No network."""
+        self.tree.add_command(mulligan)
+        self.add_dynamic_items(
+            VoteButton,
+            PeekButton,
+            ShowVotesButton,
+            ChannelPicker,
+            PlacePicker,
+            PanelButton,
+            TurnsPicker,
+            ResumeButton,
+            ThreadButton,
+            DealButton,
+        )
+
+    async def setup_hook(self) -> None:
+        self.register()
+        self.store.delete_old_drafts(int(time.time()) - DRAFT_LIFE_S)
+        guild = None
+        if self.config.dev_guild_id:
+            guild = discord.Object(id=self.config.dev_guild_id)
+            self.tree.copy_global_to(guild=guild)
+        try:
+            synced = await self.tree.sync(guild=guild)
+        except discord.Forbidden:
+            if guild is None:
+                raise
+            log.error("Not in the DEV_GUILD_ID server. Install the bot there, then restart it")
+            return
+        log.info("Registered %d commands %s", len(synced), "on the test server" if guild else "")
+
+    async def on_ready(self) -> None:
+        log.info("Connected as %s", self.user)
+        self.poster.start()
+        self.closer.schedule()
+
+    async def on_command_error(
+        self, interaction: discord.Interaction, error: app_commands.AppCommandError
+    ) -> None:
+        await report(interaction, error, "A command")
+
+    async def close(self) -> None:
+        self.closer.stop()
+        await self.poster.stop()
+        await super().close()

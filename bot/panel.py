@@ -1,0 +1,664 @@
+"""`/mulligan new`: the first form, then the private setup panel."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+import time
+from collections.abc import Iterable
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+import aiohttp
+import discord
+
+from bot.permissions import (
+    channel_problem,
+    is_forum,
+    is_text_channel,
+    may_use_locked,
+    needs_tag,
+    usable_tags,
+)
+from bot.text import block, plain, swap_lines
+from bot.ui import Form, Pressable, reply
+from engine.deal import Board, Turns, deal
+from engine.decklist import MAX_LENGTH
+from engine.setup import (
+    DEFAULT_HANDS,
+    Check,
+    check_setup,
+    describe_hours,
+    read_counts,
+    read_hours,
+)
+from engine.sideboard import Postboard
+from engine.titles import NAME_MAX, THREAD_NAME_MAX, thread_name
+from storage.store import MulliganSet
+
+if TYPE_CHECKING:
+    from bot.client import MulliganBot
+
+log = logging.getLogger(__name__)
+DRAFT_LIFE_S = 24 * 3600
+_LONG, _SHORT = discord.TextStyle.paragraph, discord.TextStyle.short
+_TURNS = {
+    Turns.SPLIT: "Split evenly, in random order",
+    Turns.PLAY: "Always on the play",
+    Turns.DRAW: "Always on the draw",
+}
+_ASK_TIMEOUT_S = 5
+MAX_OPTIONS = 25  # Discord's limit for a menu
+_NOTES_MAX = 1000  # an embed field's limit is 1,024
+
+
+def set_check(s: MulliganSet) -> Check:
+    return check_setup(s.deck_text, s.board_text, s.pre, s.post)
+
+
+def name_for(s: MulliganSet) -> str:
+    day = datetime.fromtimestamp(s.created_at).date()
+    return s.thread_name or thread_name(s.deck_name, s.opponent, day)
+
+
+# ----------------------------------------------------------------------------------- the panel
+
+
+def render(
+    bot: MulliganBot,
+    s: MulliganSet,
+    member: discord.Member,
+    *,
+    looked_up: bool = True,
+    posts: list[discord.Thread] | None = None,
+) -> tuple[discord.Embed, discord.ui.View]:
+    check = set_check(s)
+    problems = list(check.problems)
+    channel = member.guild.get_channel(s.channel_id)
+    channel_trouble = channel_problem(channel, member, s.thread_id, s.tag_id)
+    if channel_trouble:
+        problems.append(channel_trouble)
+    warnings = list(check.warnings)
+    names = {c.name: None for c in check.deck.main}
+    if check.postboard:
+        names |= {c.name: None for c in check.postboard.main}
+    if warning := unknown_cards(bot, names):
+        warnings.insert(0, warning)
+
+    if not looked_up:
+        warnings.append(NOT_LOOKED_UP)
+    if is_forum(channel):
+        warnings += forum_warnings(s, channel, posts)
+
+    deck = check.deck
+    size = f"{deck.main_count} cards" + (
+        f" + {deck.sideboard_count} sideboard" if deck.sideboard else ""
+    )
+    if not check.postboard:
+        boarding = "None"
+    elif check.postboard.problems:
+        boarding = "Needs fixing"
+    else:
+        swaps = swap_lines(check.postboard.outs, check.postboard.ins)
+        boarding = block(swaps, _NOTES_MAX) if swaps else "No changes"
+
+    embed = discord.Embed(
+        title=f"{plain(s.deck_name)} v {plain(s.opponent)}",
+        description=f"Nothing is posted until you press **{create_label(s, channel)}**.",
+        color=0xDD2E44 if problems else 0x5865F2,
+    )
+    embed.add_field(name="Channel", value=f"<#{s.channel_id}>")
+    embed.add_field(name="Voting time", value=describe_hours(s.vote_hours))
+    if s.thread_id:
+        embed.add_field(name="Where", value=f"In the post <#{s.thread_id}>", inline=False)
+    else:
+        label = "Name of the new post" if is_forum(channel) else "Thread name"
+        embed.add_field(name=label, value=plain(name_for(s)), inline=False)
+    embed.add_field(name="Deck", value=size, inline=False)
+    embed.add_field(name="Preboard", value=s.pre.describe(), inline=False)
+    embed.add_field(name="Postboard", value=s.post.describe(), inline=False)
+    embed.add_field(name="Sideboarding", value=boarding, inline=False)
+    if check.postboard and check.postboard.filled_in:
+        text = filled_in_text(check.postboard, _NOTES_MAX)
+        embed.add_field(name="Names I filled in", value=text, inline=False)
+    if problems:
+        embed.add_field(name="⛔ Fix before posting", value=_notes(problems), inline=False)
+    if warnings:
+        embed.add_field(name="⚠️ Please check", value=_notes(warnings), inline=False)
+    view = panel_view(s, channel, can_create=not problems, posts=posts)
+    if channel_trouble:  # it is fixed outside the panel, which can't notice that
+        again = discord.ui.Button(label="Check again", row=4, custom_id=f"mull:panel:check:{s.id}")
+        view.add_item(PanelButton(again, "check", s.id))
+    return embed, view
+
+
+def unknown_cards(bot: MulliganBot, names: Iterable[str]) -> str | None:
+    """A warning about names that Scryfall doesn't know, which are usually typos."""
+    if not (unknown := bot.cards.unknown(names)):
+        return None
+    return (
+        "Scryfall doesn't know: " + ", ".join(unknown) + ". Check the spelling. They can still "
+        "be dealt, but are listed with the spells."
+    )
+
+
+NOT_LOOKED_UP = (
+    "I couldn't reach Scryfall, so I don't know which cards are lands. Hands may not list lands "
+    "first."
+)
+
+
+def filled_in_text(post: Postboard, room: int) -> str:
+    """How each short name was read, saying how many don't fit."""
+    lines = [f"{plain(typed)} → {plain(name)}" for typed, name in post.filled_in]
+    kept = len(lines)
+    while kept and len("\n".join(lines[:kept])) > room - 40:
+        kept -= 1
+    more = [f"…and {len(lines) - kept} more, not shown"] if kept < len(lines) else []
+    return "\n".join(lines[:kept] + more)
+
+
+def _notes(notes: list[str]) -> str:
+    text = "\n".join(f"- {plain(note)}" for note in notes)
+    return text if len(text) <= _NOTES_MAX else text[: _NOTES_MAX - 1] + "…"
+
+
+def create_label(s: MulliganSet, channel: object) -> str:
+    if s.thread_id:
+        return "Post hands"
+    return "Create post" if is_forum(channel) else "Create thread"
+
+
+def panel_view(
+    s: MulliganSet,
+    channel: object,
+    *,
+    can_create: bool,
+    posts: list[discord.Thread] | None = None,
+) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    usable = is_text_channel(channel) or is_forum(channel)
+    view.add_item(ChannelPicker(s.id, s.channel_id if usable else None))
+    if is_forum(channel) and (places := place_options(s, channel, posts)):
+        view.add_item(PlacePicker(s.id, places))
+    view.add_item(TurnsPicker(s.id, s.turn_choice))
+    grey, green = discord.ButtonStyle.secondary, discord.ButtonStyle.success
+    has_board = bool(s.board_text.strip())
+    for action, label, style, row, off in (
+        ("names", "Names and time", grey, 3, False),
+        ("deck", "Decklist", grey, 3, False),
+        ("board", "Sideboarding", grey, 3, False),
+        ("pre", "Preboard hands", grey, 3, False),
+        ("post", "Postboard hands", grey, 3, not has_board),
+        ("create", create_label(s, channel), green, 4, not can_create),
+        ("cancel", "Cancel", grey, 4, False),
+    ):
+        button = discord.ui.Button(
+            label=label,
+            style=style,
+            row=row,
+            disabled=off,
+            custom_id=f"mull:panel:{action}:{s.id}",
+        )
+        view.add_item(PanelButton(button, action, s.id))
+    return view
+
+
+async def refresh(interaction: discord.Interaction, set_id: int) -> None:
+    """Redraw the panel, looking up new cards first."""
+    bot = interaction.client
+    if not interaction.response.is_done():
+        await interaction.response.defer()
+    s = bot.store.get(set_id)
+    check = set_check(s)
+    names = [c.name for c in check.deck.main]
+    if check.postboard:
+        names += [c.name for c in check.postboard.main]
+    looked_up = await bot.cards.learn(names)
+    s = bot.store.get(set_id)
+    if s is None or s.status != "draft":
+        return
+    channel = interaction.guild.get_channel(s.channel_id)
+    posts = await recent_posts(channel) if is_forum(channel) else None
+    s = bot.store.get(set_id)
+    if s is None or s.status != "draft":
+        return
+    embed, view = render(bot, s, interaction.user, looked_up=looked_up, posts=posts)
+    await interaction.edit_original_response(content=None, embed=embed, view=view)
+
+
+async def own_draft(interaction: discord.Interaction, set_id: int) -> MulliganSet | None:
+    """The draft, if it is still one and belongs to this person. Otherwise say why not."""
+    s = interaction.client.store.get(set_id)
+    if s is None or s.owner_id != interaction.user.id:
+        await reply(interaction, "This setup has expired. Use `/mulligan new` to start again.")
+    elif s.status != "draft":
+        await reply(interaction, "This set has already been created.")
+    else:
+        return s
+    return None
+
+
+async def save(interaction: discord.Interaction, set_id: int, **values: object) -> None:
+    if await own_draft(interaction, set_id) is None:
+        return
+    interaction.client.store.edit_draft(set_id, **values)
+    await refresh(interaction, set_id)
+
+
+class ChannelPicker(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.ChannelSelect],
+    template=r"mull:channel:(?P<id>[0-9]+)",
+):
+    def __init__(self, set_id: int, channel_id: int | None = None) -> None:
+        chosen = []
+        if channel_id is not None:
+            chosen.append(
+                discord.SelectDefaultValue(
+                    id=channel_id, type=discord.SelectDefaultValueType.channel
+                )
+            )
+        super().__init__(
+            discord.ui.ChannelSelect(
+                custom_id=f"mull:channel:{set_id}",
+                channel_types=[discord.ChannelType.text, discord.ChannelType.forum],
+                placeholder="Channel",
+                default_values=chosen,
+                row=0,
+            )
+        )
+        self.set_id = set_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        chosen = self.item.values[0].id
+        moved = {} if chosen == s.channel_id else {"thread_id": None, "tag_id": None}
+        await save(interaction, self.set_id, channel_id=chosen, **moved)
+
+
+async def recent_posts(forum: discord.ForumChannel) -> list[discord.Thread]:
+    """The posts that can be chosen, the ones used last first. Asks Discord, because it doesn't
+    tell the bot about new messages, and never lists archived posts by itself."""
+    try:
+        return await asyncio.wait_for(_ask_for_posts(forum), _ASK_TIMEOUT_S)
+    except (discord.HTTPException, aiohttp.ClientError, OSError, TimeoutError) as exc:
+        log.warning("Could not list the posts in forum %d: %r", forum.id, exc)
+        return list(forum.threads)
+
+
+async def _ask_for_posts(forum: discord.ForumChannel) -> list[discord.Thread]:
+    active = [t for t in await forum.guild.active_threads() if t.parent_id == forum.id]
+    active.sort(key=lambda t: t.last_message_id or t.id, reverse=True)
+    room = MAX_OPTIONS - len(active)
+    return active + ([t async for t in forum.archived_threads(limit=room)] if room > 0 else [])
+
+
+def forum_warnings(
+    s: MulliganSet, forum: discord.ForumChannel, posts: list[discord.Thread] | None
+) -> list[str]:
+    warnings = []
+    lines = len(posts or ()) + max(len(usable_tags(forum)), 1)
+    if lines > MAX_OPTIONS:
+        warnings.append("The menu can't list every post. For another, run /mulligan new inside it.")
+    thread = s.thread_id and (
+        forum.guild.get_thread(s.thread_id)
+        or next((t for t in posts or () if t.id == s.thread_id), None)
+    )
+    if thread and thread.auto_archive_duration < s.vote_hours * 60:
+        after = describe_hours(thread.auto_archive_duration // 60)
+        warnings.append(
+            f"Discord archives this post after {after} without messages, which is sooner than "
+            "voting ends. If a button doesn't work then, write something in the post."
+        )
+    return warnings
+
+
+def place_options(
+    s: MulliganSet, forum: discord.ForumChannel, posts: list[discord.Thread] | None = None
+) -> list[discord.SelectOption]:
+    """New post, once for each tag if the forum requires one, then the posts there are."""
+    if needs_tag(forum):
+        options = [
+            discord.SelectOption(
+                label=f"New post, tagged {tag.name}",
+                value=f"tag-{tag.id}",
+                default=not s.thread_id and s.tag_id == tag.id,
+            )
+            for tag in usable_tags(forum)
+        ]
+    else:
+        options = [discord.SelectOption(label="New post", value="new", default=not s.thread_id)]
+    names = {t.id: t.name for t in posts or forum.threads if not t.locked or t.id == s.thread_id}
+    if s.thread_id:  # always listed, and first
+        names = {s.thread_id: names.get(s.thread_id, "The post you chose")} | names
+    for thread_id, name in names.items():
+        options.append(
+            discord.SelectOption(
+                label=name,
+                value=str(thread_id),
+                description="Add the hands to this post",
+                default=thread_id == s.thread_id,
+            )
+        )
+    return options[:MAX_OPTIONS]
+
+
+class PlacePicker(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.Select],
+    template=r"mull:place:(?P<id>[0-9]+)",
+):
+    """Where in a forum: a new post, or an existing one."""
+
+    def __init__(self, set_id: int, options: list[discord.SelectOption] | None = None) -> None:
+        super().__init__(
+            discord.ui.Select(
+                custom_id=f"mull:place:{set_id}",
+                placeholder="Where to post",
+                options=options or [discord.SelectOption(label="New post", value="new")],
+                row=1,
+            )
+        )
+        self.set_id = set_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        kind, _, tag = self.item.values[0].partition("-")
+        thread_id = int(kind) if kind.isdecimal() else None
+        if thread_id is not None and not await self._is_here(interaction, thread_id):
+            await reply(interaction, "I can't post there any more. Choose another post.")
+            return
+        await save(interaction, self.set_id, thread_id=thread_id, tag_id=int(tag) if tag else None)
+
+    async def _is_here(self, interaction: discord.Interaction, thread_id: int) -> bool:
+        guild = interaction.guild
+        thread = guild.get_thread(thread_id)
+        if thread is None:  # archived, so Discord has to be asked
+            await interaction.response.defer()
+            try:
+                thread = await guild.fetch_channel(thread_id)
+            except (discord.HTTPException, discord.InvalidData):
+                return False
+        s = interaction.client.store.get(self.set_id)  # the forum may have changed meanwhile
+        if s is None or not isinstance(thread, discord.Thread) or thread.parent_id != s.channel_id:
+            return False
+        forum = guild.get_channel(s.channel_id)
+        return not thread.locked or may_use_locked(forum, interaction.user)
+
+
+class TurnsPicker(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.Select],
+    template=r"mull:turns:(?P<id>[0-9]+)",
+):
+    def __init__(self, set_id: int, chosen: Turns = Turns.SPLIT) -> None:
+        super().__init__(
+            discord.ui.Select(
+                custom_id=f"mull:turns:{set_id}",
+                options=[
+                    discord.SelectOption(
+                        label=f"Play / draw: {text[0].lower()}{text[1:]}",
+                        value=turns.value,
+                        default=turns is chosen,
+                    )
+                    for turns, text in _TURNS.items()
+                ],
+                row=2,
+            )
+        )
+        self.set_id = set_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        await save(interaction, self.set_id, turns=Turns(self.item.values[0]).value)
+
+
+class PanelButton(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"mull:panel:(?P<action>[a-z]+):(?P<id>[0-9]+)",
+):
+    def __init__(self, button: discord.ui.Button, action: str, set_id: int) -> None:
+        super().__init__(button)
+        self.action, self.set_id = action, set_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(item, match["action"], int(match["id"]))
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        if self.action == "cancel":
+            interaction.client.store.delete_draft(s.id)
+            await interaction.response.edit_message(
+                content="Cancelled. Nothing was posted.", embed=None, view=None
+            )
+        elif self.action in ("check", "turns"):  # "turns" was a button before it was a menu
+            await refresh(interaction, s.id)
+        elif self.action == "create":
+            await create(interaction, s)
+        else:
+            await interaction.response.send_modal(form_for(self.action, s))
+
+
+async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
+    check = set_check(s)
+    channel = interaction.guild.get_channel(s.channel_id)
+    if check.problems or channel_problem(channel, interaction.user, s.thread_id, s.tag_id):
+        await refresh(interaction, s.id)  # something changed since the panel was drawn
+        return
+    now = int(time.time())
+    batches = []
+    decks = {Board.PRE: (check.deck.main, s.pre)}
+    if check.postboard:
+        decks[Board.POST] = (check.postboard.main, s.post)
+    for board, (deck, counts) in decks.items():
+        seed = secrets.randbits(63)
+        hands = deal(deck, counts, board=board, seed=seed, turns=s.turn_choice)
+        batches.append((board, seed, hands))
+    store = interaction.client.store
+    store.edit_draft(s.id, thread_name=name_for(s))
+    ends_at = now + s.vote_hours * 3600
+    if not store.start(s.id, batches, asked_by=interaction.user.id, now=now, ends_at=ends_at):
+        await reply(interaction, "This set has already been created.")
+        return
+    doing = {"Create thread": "Creating the thread…", "Create post": "Creating the post…"}
+    text = doing.get(create_label(s, channel), "Posting the hands…")
+    await answer_then_post(interaction, s.id, text)
+
+
+async def answer_then_post(interaction: discord.Interaction, set_id: int, text: str) -> None:
+    """Replace the private message with `text`, then post. The set is posted even if Discord
+    refuses the reply, and progress is shown on the message only once it is there to edit."""
+    poster = interaction.client.poster
+    try:
+        await interaction.response.edit_message(content=text, embed=None, view=None)
+        poster.report_on(set_id, interaction)
+    finally:
+        poster.add(set_id)
+
+
+# ----------------------------------------------------------------------------------- the forms
+
+
+def text_field(label: str, value: str = "", *, long: bool = False, **kwargs) -> discord.ui.Label:
+    """A labelled text box. Long help goes in `description`; labels stop at 45 characters."""
+    description = kwargs.pop("description", None)
+    box = discord.ui.TextInput(style=_LONG if long else _SHORT, default=value or None, **kwargs)
+    return discord.ui.Label(text=label, description=description, component=box)
+
+
+class NewSetForm(Form, title="New mulligan set"):
+    def __init__(self) -> None:
+        super().__init__()
+        self.deck = text_field("Your deck's name", placeholder="UW Momo", max_length=NAME_MAX)
+        self.opponent = text_field("Opposing deck", placeholder="GW Offense", max_length=NAME_MAX)
+        self.cards = text_field(
+            "Decklist",
+            long=True,
+            max_length=MAX_LENGTH,
+            description="Paste an export. Include the sideboard if you have one.",
+        )
+        for item in (self.deck, self.opponent, self.cards):
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        store, now = interaction.client.store, int(time.time())
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        store.delete_old_drafts(now - DRAFT_LIFE_S)
+        channel, thread_id = interaction.channel, None
+        if isinstance(channel, discord.Thread):
+            thread, channel = channel, channel.parent or channel
+            # A forum post is usually where that deck is discussed, so suggest staying in it.
+            thread_id = thread.id if is_forum(channel) else None
+        set_id = store.new_draft(
+            guild_id=interaction.guild_id,
+            owner_id=interaction.user.id,
+            channel_id=channel.id,
+            thread_id=thread_id,
+            deck_name=" ".join(self.deck.component.value.split()) or "My deck",
+            opponent=" ".join(self.opponent.component.value.split()) or "Unknown",
+            deck_text=self.cards.component.value,
+            now=now,
+        )
+        await refresh(interaction, set_id)
+
+
+class NamesForm(Form, title="Names and time"):
+    def __init__(self, s: MulliganSet) -> None:
+        super().__init__()
+        self.set_id, self.shown = s.id, name_for(s)
+        self.deck = text_field("Your deck's name", s.deck_name, max_length=NAME_MAX)
+        self.opponent = text_field("Opposing deck", s.opponent, max_length=NAME_MAX)
+        self.thread = None  # an existing post keeps its name
+        if not s.thread_id:
+            self.thread = text_field(
+                "Name of the new thread or post",
+                self.shown,
+                max_length=THREAD_NAME_MAX,
+                required=False,
+                description="Leave it empty for the default name.",
+            )
+        self.time = text_field(
+            "Voting time", describe_hours(s.vote_hours), max_length=20, description="Up to 7 days."
+        )
+        for item in (self.deck, self.opponent, self.thread, self.time):
+            if item is not None:
+                self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            hours = read_hours(self.time.component.value)
+        except ValueError as exc:
+            await reply(interaction, str(exc))
+            return
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        typed = " ".join(self.thread.component.value.split()) if self.thread else self.shown
+        # An untouched name keeps following the deck names, unless it was already custom.
+        custom = s.thread_name if typed == self.shown else typed or None
+        await save(
+            interaction,
+            self.set_id,
+            deck_name=" ".join(self.deck.component.value.split()) or s.deck_name,
+            opponent=" ".join(self.opponent.component.value.split()) or s.opponent,
+            thread_name=custom,
+            vote_hours=hours,
+        )
+
+
+class DeckForm(Form, title="Decklist"):
+    def __init__(self, s: MulliganSet) -> None:
+        super().__init__()
+        self.set_id = s.id
+        self.cards = text_field("Decklist", s.deck_text, long=True, max_length=MAX_LENGTH)
+        self.add_item(self.cards)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await save(interaction, self.set_id, deck_text=self.cards.component.value)
+
+
+class BoardForm(Form, title="Sideboarding"):
+    def __init__(self, s: MulliganSet) -> None:
+        super().__init__()
+        self.set_id = s.id
+        self.cards = text_field(
+            "Ins and outs, or the full postboard list",
+            s.board_text,
+            long=True,
+            max_length=MAX_LENGTH,
+            required=False,
+            placeholder="-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath",
+        )
+        self.add_item(self.cards)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        text = self.cards.component.value
+        values: dict[str, object] = {"board_text": text}
+        if not text.strip():
+            values |= {"post_total": 0, "post_six": 0, "post_five": 0}
+        elif not s.board_text.strip():
+            values["post_total"] = DEFAULT_HANDS
+        await save(interaction, self.set_id, **values)
+
+
+class HandsForm(Form):
+    def __init__(self, s: MulliganSet, board: Board) -> None:
+        super().__init__(title="Preboard hands" if board is Board.PRE else "Postboard hands")
+        self.set_id, self.board = s.id, board
+        counts = s.pre if board is Board.PRE else s.post
+        self.total = text_field("Hands in total", str(counts.total), max_length=3)
+        self.six = text_field("How many at 6 cards", str(counts.six), max_length=3, required=False)
+        self.five = text_field(
+            "How many at 5 cards",
+            str(counts.five),
+            max_length=3,
+            required=False,
+            description="The rest are at 7 cards.",
+        )
+        for item in (self.total, self.six, self.five):
+            self.add_item(item)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            counts = read_counts(
+                self.total.component.value, self.six.component.value, self.five.component.value
+            )
+        except ValueError as exc:
+            await reply(interaction, str(exc))
+            return
+        b = self.board.value
+        await save(
+            interaction,
+            self.set_id,
+            **{f"{b}_total": counts.total, f"{b}_six": counts.six, f"{b}_five": counts.five},
+        )
+
+
+def form_for(action: str, s: MulliganSet) -> Form:
+    if action in ("pre", "post"):
+        return HandsForm(s, Board(action))
+    return {"names": NamesForm, "deck": DeckForm, "board": BoardForm}[action](s)

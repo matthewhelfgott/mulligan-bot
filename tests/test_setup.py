@@ -1,0 +1,56 @@
+import pytest
+
+from engine.deal import HandCounts
+from engine.setup import check_setup, describe_hours, read_counts, read_hours
+
+SIXTY = "60 Plains\nSideboard\n2 Opt"
+
+
+def check(deck=SIXTY, board="", pre=8, post=0):
+    return check_setup(deck, board, HandCounts(pre), HandCounts(post))
+
+
+def test_a_good_setup():
+    c = check(board="-1 Plains\n+1 Opt", post=8)
+    assert c.problems == [] and c.warnings == [] and c.postboard.ok
+
+
+@pytest.mark.parametrize(
+    ("kw", "words"),
+    [
+        ({"deck": "https://archidekt.com/decks/1"}, "That's a link"),
+        ({"deck": "hello"}, "0 cards"),
+        ({"deck": "6 Opt"}, "6 cards"),
+        ({"board": "-1 Opt"}, "Sideboarding: "),
+        ({"board": "https://x.com/1"}, "That's a link"),
+        ({"post": 1}, "need sideboarding"),
+        ({"pre": 0}, "at least one hand"),
+        ({"pre": 20, "board": "-1 Plains\n+1 Opt", "post": 11}, "too many"),
+    ],
+)
+def test_problems(kw, words):
+    assert words in " ".join(check(**kw).problems)
+
+
+def test_what_was_not_understood_is_shown_even_with_no_cards():
+    assert "Not understood: hello." in check(deck="hello").warnings
+
+
+@pytest.mark.parametrize(
+    ("text", "hours"), [("3", 72), ("3 days", 72), ("1 Day", 24), ("12h", 12), ("36 hours", 36)]
+)
+def test_voting_time(text, hours):
+    assert read_hours(text) == hours
+    assert read_hours(describe_hours(hours)) == hours
+
+
+@pytest.mark.parametrize("text", ["", "soon", "0", "8", "169h", "-1"])
+def test_bad_voting_time(text):
+    with pytest.raises(ValueError):
+        read_hours(text)
+
+
+def test_counts():
+    assert read_counts("8", "", " 2 ") == HandCounts(8, 0, 2)
+    with pytest.raises(ValueError):
+        read_counts("eight", "", "")

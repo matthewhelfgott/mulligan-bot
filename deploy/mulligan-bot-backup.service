@@ -1,0 +1,20 @@
+# Installed by deploy/install.sh. Started every night by mulligan-bot-backup.timer.
+[Unit]
+Description=Back up the Mulligan Bot database
+RequiresMountsFor=@DATA@
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@DIR@/.venv/bin/python -m storage.backup @DATA@/backups
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+OOMScoreAdjust=500
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@DATA@

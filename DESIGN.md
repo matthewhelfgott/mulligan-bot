@@ -1,0 +1,266 @@
+# mulligan-bot: design
+
+A Discord bot that takes a decklist and a matchup, deals opening hands, and posts them in a
+thread with **Keep** and **Mulligan** buttons on each one. When voting ends it posts a summary.
+
+## 1. Starting a set
+
+Discord pop-up forms hold at most five fields, and one form can't open another. So setup is one
+form followed by a private panel that only the person who ran the command can see.
+
+**`/mulligan new`** opens a form:
+
+| Field | Notes |
+|---|---|
+| Your deck's name | e.g. `UW Momo` |
+| Opposing deck's name | e.g. `GW Offense` |
+| Decklist | Pasted text. Include the sideboard if there is one |
+
+**The setup panel** then shows everything, with a button to change each part. Preboard and postboard
+hands have separate buttons, since one form can't hold both. The decklist can be corrected here too.
+
+| Setting | Default |
+|---|---|
+| Channel | The channel the command was used in. Text channels and forums are offered |
+| Where in a forum | The post the command was used in, or a new post |
+| Thread name | `UW Momo v GW Offense - 2026-12-29` (Discord's limit is 100 characters) |
+| Preboard hands | 8 total: 8 at 7 cards, 0 at 6, 0 at 5 |
+| Postboard hands | 0 until a postboard deck is given, then 8 total, all at 7 cards |
+| Sideboarding | None. Either ins and outs, or a full postboard list |
+| Play / draw | Split evenly, in random order. Can be all play or all draw |
+| Voting time | 3 days |
+
+For hand sizes, the user enters the total, how many at 6 and how many at 5. The rest are 7s, and
+the panel always shows the result: `8 hands: 5 at 7, 2 at 6, 1 at 5`.
+
+**Nothing is posted until the user confirms.** The panel ends with the channel, thread name and
+hand counts, and the buttons **Create thread** and **Cancel**.
+
+### Checks before Create is allowed
+- The list was read, and any skipped lines are shown.
+- Deck size is shown. Anything but 60 cards, or a sideboard over 15, is a warning. Fewer than 7
+  cards is a block.
+- Outs are in the main deck, ins are in the sideboard (if one was given), with enough copies of each,
+  and the two counts match. A full postboard list can't have more of a card than the main deck and
+  sideboard together. Without a sideboard these can't be checked, and the panel says so.
+- Any line of the ins and outs that isn't understood is a block. In a decklist it is a warning.
+- Hands at 6 plus hands at 5 is not more than the total.
+- At most 30 hands at a time and 60 in one set, to keep threads usable.
+- The bot has the permissions it needs in that channel. If not, **Check again** looks once more after
+  someone has fixed them.
+- If the forum requires a tag on every post, one is chosen for a new post.
+
+### Forums
+Every forum post is a thread, and threads can't hold threads. Teams often have one post for each deck,
+so parallel posts would be easy to miss. In a forum a second menu therefore offers a new post or an
+existing one:
+- Started inside a post, that post is chosen already.
+- With the forum picked from the channel menu, a new post is chosen. The menu lists the posts used most
+  lately, then archived ones, up to Discord's limit of 25 lines.
+- One post can hold several sets. Each has its own votes, buttons and summary. If there are several,
+  `/mulligan more` asks which one.
+- Whoever may create posts in the forum may start a new one. Whoever may write in its posts may put a
+  set in an existing one, and add hands.
+
+### Sideboarding format
+```
+-1 Mockingbird
+-1 Get Lost
++1 Practiced Offense
++1 Avatar's Wrath
+```
+
+Names can be shortened when it is clear which card is meant. Cards going out are matched with the
+main deck and cards coming in with the sideboard, so `-1 Momo` means Momo, Friendly Flier if no other
+main deck card has the word Momo. The panel lists every name it filled in. A name that fits several
+cards or none is an error, and nothing is posted until it is fixed. If the decklist has no sideboard,
+cards coming in need their full names.
+
+## 2. What gets posted
+
+1. Intro: matchup, who started it, when voting ends, and a reminder to put reasoning in
+   `|| spoiler ||` tags.
+2. The preboard list.
+3. Each preboard hand, with its buttons.
+4. The ins and outs and the full postboard list.
+5. Each postboard hand, with its buttons.
+6. A closing message with **Summary so far**, **Who voted what**, **Deal more hands** and **End
+   voting now** buttons.
+
+A hand looks like this:
+
+> 🟨 **6-CARD · (Pre) Hand 04: vs. GW Offense · on the play**
+> - Floodfarm Verge
+> - Gleaming Bastion
+> - Gleaming Bastion
+> - Hallowed Fountain
+> - Springleaf Drum
+> - Practiced Offense
+> - Sage of the Skies
+>
+> `[ Keep ]` `[ Mulligan ]` `[ Peek ]` `[ Show everyone ]`
+
+- Text only, no card images. Lands first, then spells.
+- **Every hand shows seven cards, whatever its size.** Under the London mulligan you always look at
+  seven, then put one on the bottom for each mulligan taken. Players know this, so the bot doesn't
+  explain it or remind them how many to bottom.
+- **Hand size must be obvious.** Titles start with 🟩 **7-CARD**, 🟨 **6-CARD** or 🟥 **5-CARD**, and
+  each hand is an embed with a matching green, yellow or red bar. The size is always written out
+  too, so nobody has to rely on color. The intro has a one-line key.
+- Hands of different sizes are shuffled together.
+- A hand and its buttons are one message, so a 24-hand set is about 30 messages. Discord limits how
+  fast a bot can post, so expect it to take up to a minute or so.
+
+### Voting
+
+- Pressing **Keep** or **Mulligan** saves your vote and adds your name under the hand: `Voted (2):
+  Ann, Bob`. That is how you see which hands you have done. Discord can't mark a button for
+  one person only.
+- One vote each. Press the other button to change it. Only a change, or the same
+  vote again, gets a private reply, so voting adds nothing to the thread while people talk there.
+- **Peek**, on each hand, shows you privately who voted what on it. The reply appears at the bottom of
+  the thread, because Discord can't show something on the hand to one person only.
+- **Show everyone** puts those names on the hand itself, for the whole thread. It is for talking hands
+  over, often hours after voting. While shown, new votes appear at once. **Hide votes** puts them
+  away. Both work after voting ends too.
+- Until someone asks, a hand only shows who has voted, not how. **Summary so far** gives the counts
+  for every hand, and **Who voted what** the names, as private replies.
+- When voting ends, the bot posts only the summary. Later presses get a private "Voting has ended".
+- Nobody is ever pinged: the bot sends its messages silently and mentions nobody.
+- If the bot is down, a press fails and has to be repeated. Saved votes are safe, and old buttons
+  work again once it is back. If it was down when voting ended, it posts the summary on return.
+
+Discord's own polls were dropped because each posts a result message when it closes, which can't be
+turned off. Emoji reactions were dropped because people can pick both.
+
+### More hands in the same thread
+
+**Deal more hands**, or `/mulligan more` inside the thread, opens a short form: pre or post, how
+many, how many at 6 and at 5. It shows the counts to confirm, then posts to the same thread.
+
+- Uses the lists already saved.
+- Numbering continues: after (Post) Hand 16 comes (Post) Hand 17.
+- A set has one end time. Adding hands restarts the voting time for every hand in the set, and the
+  summary covers them all.
+- It asks for the ins and outs until the first postboard hands are posted. After that the postboard
+  list is settled.
+- The closing message is posted again at the bottom, and the old one loses its buttons.
+- If someone else adds hands while you are confirming, yours are refused and you can ask again.
+- If voting had already ended, the set reopens and a new summary is posted at the end. The private
+  message says so first.
+- Cards that Scryfall does not know are pointed out before postboard hands are dealt for the first time.
+- Anyone who may start a set in that channel may add hands.
+
+## 3. Dealing hands
+
+- Each hand is an independent shuffle of the full deck, seven cards off the top.
+- No filtering: no-land and all-land hands stay in, because they are real openers.
+- The random seed of each batch is stored, so it can be reproduced or checked.
+
+## 4. Summary
+
+Posted automatically when voting ends, with a **Who voted what** button. **Summary so far** shows the
+table of votes at any time.
+
+Sample:
+
+> **UW Momo v GW Offense: preboard**
+> 8 hands: 4 keep, 4 mulligan
+>
+> | Hand | Keep | Mull | Result |
+> |---|---|---|---|
+> | 01 | 3 | 4 | Mulligan |
+> | 02 | 2 | 5 | Mulligan |
+> | 03 | 5 | 1 | Keep |
+> | 04 | 0 | 7 | Mulligan |
+> | 05 | 7 | 0 | Keep |
+> | 06 | 7 | 0 | Keep |
+> | 07 | 0 | 7 | Mulligan |
+> | 08 | 6 | 1 | Keep |
+>
+> Unanimous: 04, 05, 06, 07
+> Closest: 01 (3-4), worth discussing
+
+Discord messages don't render tables, so the real one will be aligned text. It also includes:
+- Separate preboard, postboard and combined totals
+- Results by hand size, by play or draw, and by number of lands
+- Links to the closest hands only. Links don't work inside aligned text, and 60 of them don't fit
+- Ties reported as **Split**, and hands nobody voted on as **No votes**
+
+The overall totals and closest votes come first, then preboard and postboard as separate messages,
+to stay within Discord's size limits.
+
+## 5. Reading decklists
+
+Exports from Arena, MTGGoldfish, Moxfield and Archidekt are test cases. Lists grouped by card type
+also work, with or without headings and blank lines. With no Sideboard heading, the card counts decide
+where the sideboard starts, and the user is told.
+
+### Deck links
+
+Not supported yet: a link gets a reply explaining how to export and paste. Checked in December 2026,
+Archidekt allows automated requests. Moxfield and MTGGoldfish refuse them, and the bot won't try to
+get around that.
+
+## 6. Technical notes
+
+- Python 3.11 and discord.py, split into `engine/` (pure logic: parsing, sideboarding,
+  dealing, tallying), `bot/` (Discord) and `storage/` (SQLite).
+- Bot permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads,
+  Embed Links, Read Message History. No privileged intents.
+- Arena prints some cards under its own names. Those are looked up one by one if the grouped request
+  doesn't know them, and only an exact match counts, so typos are still pointed out.
+- Card types (for lands first and lands in the summary) come from Scryfall, cached locally, looked up
+  by front face: full `A // B` names are not found. A card is a land if its front face is. Unknown
+  cards sort with the spells, and hands containing one are left out of the land breakdown.
+- Every message is saved as planned before it is sent, with its ID after, so a restart part-way
+  through resumes. Before resuming, the bot checks its own recent messages in the thread, in case one
+  was sent but not recorded.
+- Threads are set to stay open for 7 days, and voting time is at most 7 days. The clock starts once
+  everything is posted, so a delay in posting never uses up voting time.
+- Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept: there is
+  no way yet to delete a set, or everything from one server.
+- User text can't mention anyone or break formatting. Long names are cut to fit.
+- Tables: `sets` (deck, matchup, lists, settings, thread, status), `batches` (seed, who asked, end
+  time), `hands` (batch, board, number, size, play/draw, cards, message) and `votes` (hand, user,
+  choice, time; one per user and hand).
+- Starting a set: anyone who can create public threads in the chosen channel. The bot checks the
+  user's own permission there, not just its own.
+- Ending voting early: the person who started the set, or anyone with Manage Threads. It asks first.
+
+### When things go wrong
+- Lost permission or a locked thread while posting: pause, tell the starter, offer Resume. Paused
+  sets are also tried again whenever the bot reconnects.
+- No connection to Discord: keep trying, up to 10 minutes apart, for as long as it takes.
+- Deleted thread: close the set and cancel its timer.
+- Deleted hand: its saved votes still count.
+- **End voting now** or **Deal more hands** while still posting: refuse until it finishes.
+- **Create thread** pressed twice: only one thread is made.
+- Setup panels that are never finished are deleted after a day.
+
+### Running on small machines
+
+The bot is meant to be cheap enough for a Raspberry Pi 2, next to other programs. There it uses about
+35 MB of memory, and posting 16 hands took 21 seconds and at most 10% of one processor core.
+
+- No image work: hands are text.
+- A vote is one small database write and one edit of the hand. Several votes at once share an edit.
+  Totals are counted only when shown.
+- Hands are posted one at a time from a single queue, with small database writes.
+- Scryfall is asked only about cards not seen before, in one or two grouped requests. No bulk card
+  download. Runs in the background so a slow reply never blocks the bot.
+- One timer for the next voting deadline, instead of checking every few seconds.
+- No extra member or message caching.
+
+### Known limits
+- Nobody can vote while the bot is offline.
+- The cards in a posted hand don't change. Fixing a wrong decklist means a new set.
+
+## 7. Decisions
+
+- Anyone who can create a thread in the channel can start a set.
+- More hands can be added to an existing thread.
+- Votes aren't secret: anyone can see who voted what, by asking.
+- Votes use buttons, not polls or reactions, and nobody is notified when voting ends.
+
+Plans and ideas are in the [issues](https://github.com/matthewhelfgott/mulligan-bot/issues).
