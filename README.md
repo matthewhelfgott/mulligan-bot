@@ -77,6 +77,18 @@ In the same environment, on Windows:
 .venv\Scripts\python -m pytest
 ```
 
+## Made with Claude
+
+This project was started by Matthew Helfgott and built with
+[Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. Most of the original code,
+tests and documentation were written by Claude.
+
+The bot itself doesn't use AI: hands are dealt by ordinary random shuffles.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). AI tools are welcome, but you must say if you used one.
+
 ## Licence
 
 AGPL-3.0-or-later. Copyright (C) 2026 Matthew Helfgott.
