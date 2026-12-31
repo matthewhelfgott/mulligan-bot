@@ -43,7 +43,9 @@ async def keep(message, hand, user):
 async def submit(message, form, user, *places):
     """Send the form in with the cards at these places."""
     values = [str(p) for p in places]
-    form.choice._handle_submit(None, {"value": values[0] if values else None, "values": values}, {})
+    sent = {"type": form.choice.type.value, "custom_id": form.choice.custom_id}
+    sent |= {"value": values[0] if values else None, "values": values}
+    form._refresh(None, [{"type": 18, "component": sent}], {})  # as it comes from Discord
     return await message.press(SimpleNamespace(callback=form.on_submit), user)
 
 
