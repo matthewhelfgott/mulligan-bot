@@ -285,6 +285,20 @@ async def test_cancel_deletes_the_draft(bot):
     assert bot.store.get(s.id) is None
 
 
+async def test_a_setup_that_expires_while_its_panel_is_redrawn_says_so(bot):
+    s, it = draft(bot), press(bot)
+    answer = it.response.defer.side_effect
+
+    def expire(*args, **kwargs):
+        answer()
+        bot.store.delete_draft(s.id)
+
+    it.response.defer.side_effect = expire
+    await panel.refresh(it, s.id)
+    assert "expired" in said(it)
+    it.edit_original_response.assert_not_called()
+
+
 def test_old_drafts_are_deleted_but_not_sets(bot):
     s = draft(bot)
     assert bot.store.delete_old_drafts(s.created_at) == 0

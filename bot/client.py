@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import time
 
 import discord
 from discord import app_commands
@@ -13,7 +12,7 @@ from bot.cards import Cards
 from bot.closer import Closer
 from bot.config import Config
 from bot.more import DealButton, open_more_form
-from bot.panel import DRAFT_LIFE_S, ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
+from bot.panel import ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
 from bot.poster import Poster
 from bot.remover import Remover
 from bot.results import MAX_CHOICES, ThreadButton, ask_to_delete, choose_set_view, may_manage
@@ -112,7 +111,6 @@ class MulliganBot(discord.Client):
 
     async def setup_hook(self) -> None:
         self.register()
-        self.store.delete_old_drafts(int(time.time()) - DRAFT_LIFE_S)
         self.closer.delete_old()
         guild = None
         if self.config.dev_guild_id:

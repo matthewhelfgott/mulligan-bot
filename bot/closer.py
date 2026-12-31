@@ -1,4 +1,5 @@
-"""Ends voting on time, with one timer for whichever set ends next, and deletes old sets."""
+"""Ends voting on time, with one timer for whichever set ends next, and deletes old sets
+and unfinished setups."""
 
 from __future__ import annotations
 
@@ -6,6 +7,8 @@ import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING
+
+from bot.panel import DRAFT_LIFE_S
 
 if TYPE_CHECKING:
     from bot.client import MulliganBot
@@ -45,8 +48,10 @@ class Closer:
             self._timer = asyncio.get_running_loop().call_later(60, self._check)
 
     def delete_old(self) -> None:
-        """Their messages stay in Discord."""
-        if deleted := self.bot.store.delete_old_sets(int(time.time()) - KEEP_SETS_S):
+        """Old sets, whose messages stay in Discord, and setups that were never finished."""
+        now = int(time.time())
+        self.bot.store.delete_old_drafts(now - DRAFT_LIFE_S)
+        if deleted := self.bot.store.delete_old_sets(now - KEEP_SETS_S):
             log.info("Deleted %d old sets", deleted)
 
     def end(self, set_id: int) -> bool:

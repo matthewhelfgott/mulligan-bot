@@ -222,10 +222,11 @@ class Store:
 
     def delete_old_sets(self, before: int) -> int:
         """Delete sets whose voting ended before then. One that never got that far counts from when
-        its newest hands were dealt. `dead`: older versions kept sets whose thread was gone."""
+        its newest hands were dealt, also if it is still trying to post. `dead`: older
+        versions kept sets whose thread was gone."""
         with self._deleting():
             done = self.conn.execute(
-                "DELETE FROM sets WHERE status = 'dead' OR (status IN ('paused', 'closed') "
+                "DELETE FROM sets WHERE status = 'dead' OR (status NOT IN ('draft', 'voting') "
                 "AND COALESCE(closed_at, (SELECT MAX(b.created_at) FROM batches b "
                 "WHERE b.set_id = sets.id)) < ?)",
                 (before,),

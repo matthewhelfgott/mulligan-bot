@@ -33,10 +33,11 @@ takes votes, posts a summary, and can add more hands to the same thread.
 The bot keeps each vote with the voter's Discord ID and name, so that **Who voted what** can show it.
 `/mulligan delete` in a thread deletes a set and its messages. Sets are also deleted when their thread
 is deleted, when the bot is removed from the server, and 45 days after voting ends. Backups keep them
-a little longer: the newest 14 nightly copies, and up to 30 days off-site if you turn that on.
+a little longer: the newest 14 nightly copies, and up to 30 days off-site if you turn that on, plus
+any time that your cloud storage keeps deleted files in its trash.
 
 Card names are sent to [Scryfall](https://scryfall.com) to find out which are lands. Nothing else
-leaves the bot except what it posts on Discord.
+leaves the bot except what it posts on Discord, and off-site backups if you turn them on.
 
 ## On a Raspberry Pi (optional)
 
@@ -70,6 +71,11 @@ The database is backed up every night to `DATA_FOLDER/backups`, and the newest 1
 To go back to a backup, stop the bot and move `mulligan.db`, `mulligan.db-wal` and `mulligan.db-shm` together
 into another folder, in case they are still needed. Then copy the backup to `mulligan.db` and start
 the bot.
+
+## Privacy and terms
+
+The [privacy policy](PRIVACY.md) and [terms of service](TERMS.md) cover the hosted bot only. If you run
+your own copy, you are responsible for its data and need your own.
 
 ## Tests
 
