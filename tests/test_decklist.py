@@ -273,6 +273,9 @@ def test_a_paste_at_the_forms_limit_warns():
     [
         ("250 Plains\nSideboard\n100 Opt", []),
         ("249 Plains\n2 Opt", ["The main deck has 251 cards. The limit is 250."]),
+        ("251 Plains", ["The main deck has 251 cards. The limit is 250."]),
+        ("60 Opt\n300 Plains", ["The main deck has 360 cards. The limit is 250."]),
+        ("60 Opt\n999 Plains", ["The main deck has 1059 cards. The limit is 250."]),
         ("60 Plains\nSideboard\n101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
         ("60 Plains\nSB: 101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
         ("60 Plains\n\n150 Opt", ["The sideboard has 150 cards. The limit is 100."]),

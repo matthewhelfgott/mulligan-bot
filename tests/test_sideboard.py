@@ -223,6 +223,7 @@ def test_problems_with_names_do_not_change_the_count():
     ("text", "problem"),
     [
         ("250 Plains\n1 Opt", "The postboard list has 251 cards. The limit is 250."),
+        ("60 Opt\n300 Plains", "The postboard list has 360 cards. The limit is 250."),
         ("60 Plains\nSideboard\n101 Opt", "The sideboard has 101 cards. The limit is 100."),
         ("1 Zzyzx\n" * 201, "The postboard list has 201 lines. The limit is 200."),
     ],

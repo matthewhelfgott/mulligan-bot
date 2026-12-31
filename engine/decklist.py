@@ -27,7 +27,7 @@ SIDEBOARD_MAX = 15
 MAIN_LIMIT = 250
 SIDEBOARD_LIMIT = 100
 LINE_LIMIT = 200  # in the whole paste, without blank lines
-_QUANTITY_MAX = 250  # "2026 Championship" is not 2026 copies of a card
+_QUANTITY_MAX = 999  # "2026 Championship" is not 2026 copies of a card
 
 # `4 Card`, `4x Card`, `4 x Card`, `(4) Card`, `- 4 Card`, and MTGO's `SB: 2 Card`.
 _CARD = re.compile(
