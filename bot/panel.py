@@ -212,8 +212,9 @@ async def refresh(interaction: discord.Interaction, set_id: int) -> None:
         await interaction.response.defer()
     s = bot.store.get(set_id)
     check = set_check(s)
-    names = [c.name for c in check.deck.main]
-    if check.postboard:
+    # A list that can't be posted may be very long, and looking up all of it would take a while.
+    names = [] if check.deck.too_big else [c.name for c in check.deck.main]
+    if check.postboard and check.postboard.ok and not check.deck.too_big:
         names += [c.name for c in check.postboard.main]
     looked_up = await bot.cards.learn(names)
     s = bot.store.get(set_id)

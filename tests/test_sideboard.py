@@ -217,3 +217,16 @@ def test_a_full_list_with_unknown_names_gets_one_clear_problem_each():
 def test_problems_with_names_do_not_change_the_count():
     problems = read_postboard(SHORT, "-1 Zzyzx\n-1 Tasha\n+2 Roku").problems
     assert problems == ["Zzyzx is not in the main deck."]
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("250 Plains\n1 Opt", "The postboard list has 251 cards. The limit is 250."),
+        ("60 Plains\nSideboard\n101 Opt", "The sideboard has 101 cards. The limit is 100."),
+        ("1 Zzyzx\n" * 201, "The postboard list has 201 lines. The limit is 200."),
+    ],
+)
+@pytest.mark.parametrize("deck", [DECK, read_decklist("60 Plains")])
+def test_a_full_list_has_the_same_limits(deck, text, problem):
+    assert read_postboard(deck, text).problems == [problem]

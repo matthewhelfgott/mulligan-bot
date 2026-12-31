@@ -37,6 +37,7 @@ def check_setup(deck_text: str, board_text: str, pre: HandCounts, post: HandCoun
         warnings += deck.warnings()[1:] if deck.main_count == 0 else deck.warnings()
     else:
         warnings += deck.warnings()
+    problems += deck.over_limits()
 
     postboard = None
     if board_text.strip():

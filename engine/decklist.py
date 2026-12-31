@@ -22,6 +22,11 @@ USUAL_DECK = 60
 LIMITED_DECK = 40
 WHOLE_DECKS = (USUAL_DECK, 80, 100)  # 80: Yorion, 100: Commander
 SIDEBOARD_MAX = 15
+# More than any real deck: Battle of Wits decks have about 240 cards, and a Limited sideboard is the
+# rest of the card pool.
+MAIN_LIMIT = 250
+SIDEBOARD_LIMIT = 100
+LINE_LIMIT = 200  # in the whole paste, without blank lines
 _QUANTITY_MAX = 250  # "2026 Championship" is not 2026 copies of a card
 
 # `4 Card`, `4x Card`, `4 x Card`, `(4) Card`, `- 4 Card`, and MTGO's `SB: 2 Card`.
@@ -117,6 +122,7 @@ class Decklist:
     cut_off: bool = False  # as long as a form allows, so the end may be missing
     main_after_side: str | None = None  # the type heading that was taken to start the main deck
     maybe_sideboard: bool = False  # read as all main, but the end could be a sideboard
+    lines: int = 0  # in the paste, without blank ones
 
     @property
     def main_count(self) -> int:
@@ -130,6 +136,23 @@ class Decklist:
     def can_deal(self) -> bool:
         return self.main_count >= HAND
 
+    @property
+    def too_big(self) -> bool:
+        return bool(self.over_limits())
+
+    def over_limits(self, main: str = "main deck", whole: str = "decklist") -> list[str]:
+        """What there is too much of. Each of these stops a set."""
+        sizes = (
+            (f"The {whole} has {self.lines} lines", self.lines, LINE_LIMIT),
+            (f"The {main} has {self.main_count} cards", self.main_count, MAIN_LIMIT),
+            (
+                f"The sideboard has {self.sideboard_count} cards",
+                self.sideboard_count,
+                SIDEBOARD_LIMIT,
+            ),
+        )
+        return [f"{what}. The limit is {limit}." for what, size, limit in sizes if size > limit]
+
     def warnings(self) -> list[str]:
         """Things the user should look at before dealing. None of them stops a set."""
         notes = []
@@ -138,9 +161,9 @@ class Decklist:
                 f"The paste is about {MAX_LENGTH} characters, the most a form takes, so its "
                 "end may be missing."
             )
-        if self.main_count != USUAL_DECK:
+        if self.main_count != USUAL_DECK and self.main_count <= MAIN_LIMIT:
             notes.append(f"The main deck has {self.main_count} cards, not {USUAL_DECK}.")
-        if self.sideboard_count > SIDEBOARD_MAX:
+        if SIDEBOARD_MAX < self.sideboard_count <= SIDEBOARD_LIMIT:
             notes.append(
                 f"The sideboard has {self.sideboard_count} cards, more than {SIDEBOARD_MAX}."
             )
@@ -275,6 +298,7 @@ def read_decklist(text: str) -> Decklist:
     aside_cards = False  # whether any card came under a heading other than the main deck's
 
     lines = [clean_line(raw) for raw in text.splitlines()]
+    deck.lines = sum(map(bool, lines))
     has_main = any(_SECTIONS.get(heading_of(line)) == "main" for line in lines)
 
     for i, line in enumerate(lines):
