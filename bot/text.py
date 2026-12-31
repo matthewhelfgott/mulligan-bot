@@ -40,7 +40,8 @@ def short_list(deck: Decklist, room: int) -> str:
             continue
         text, left = f"**{title} ({count(cards)}):** ", count(cards)
         for i, card in enumerate(cards):
-            piece = f"{' · ' if i else ''}{card.quantity} {plain(card.name)}"
+            # A non-breaking space keeps the number on the same line as its card.
+            piece = f"{' · ' if i else ''}{card.quantity}\u00a0{plain(card.name)}"
             if len(text) + len(piece) > room // 2 - 40:  # leaves room for the line below
                 text = f"{text.rstrip()} …and {left} more, not shown"
                 break

@@ -34,7 +34,7 @@ from engine.setup import (
     read_hours,
 )
 from engine.sideboard import Postboard
-from engine.titles import NAME_MAX, THREAD_NAME_MAX, thread_name
+from engine.titles import NAME_MAX, THREAD_NAME_MAX, matchup, thread_name
 from storage.store import MulliganSet
 
 if TYPE_CHECKING:
@@ -612,11 +612,10 @@ class BoardForm(Form, title="Sideboarding"):
             max_length=MAX_LENGTH,
             required=False,
             placeholder="-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath",
+            description=matchup(s.deck_name, s.opponent, 100),  # Discord's limit
         )
-        names = f"**{plain(s.deck_name)} v {plain(s.opponent)}**"
-        self.add_item(discord.ui.TextDisplay(names))
+        # The box comes first, because Discord only puts the cursor in it if nothing is above it.
         self.add_item(self.cards)
-        # Below the box, so that on a phone a long list doesn't push the box off the screen.
         if cards := short_list(read_decklist(s.deck_text), _LIST_MAX):
             self.add_item(discord.ui.TextDisplay(cards))
 

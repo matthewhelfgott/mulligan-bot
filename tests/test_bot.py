@@ -135,17 +135,21 @@ def texts(form):
 
 async def test_the_sideboarding_form_shows_the_matchup_and_the_deck(bot):
     form = form_for("board", draft(bot, deck_name="UW *Momo*", opponent="GW_Offense_"))
-    assert [c["type"] for c in form.to_dict()["components"]] == [10, 18, 10]  # text, box, text
-    assert texts(form) == [
-        "**UW \\*Momo\\* v GW\\_Offense\\_**",
+    # The box has to be first: with anything above it, Discord doesn't put the cursor in it.
+    assert [c["type"] for c in form.to_dict()["components"]] == [18, 10]  # box, text
+    assert form.cards.description == "UW *Momo* v GW_Offense_"
+    (cards,) = texts(form)
+    assert cards.replace("\u00a0", " ") == (
         "**Main deck (60):** 4 Momo, Friendly Flier · 3 Practiced Offense · 1 Get Lost · 52 Plains"
-        "\n\n**Sideboard (3):** 1 Practiced Offense · 2 Seam Rip",
-    ]
+        "\n\n**Sideboard (3):** 1 Practiced Offense · 2 Seam Rip"
+    )
+    assert "4\u00a0Momo, Friendly" in cards  # a number stays on the same line as its card
 
 
 @pytest.mark.parametrize("deck", ["https://moxfield.com/decks/x", "nothing here"])
 async def test_without_a_readable_deck_the_form_only_shows_the_matchup(bot, deck):
-    assert texts(form_for("board", draft(bot, deck=deck))) == ["**UW Momo v GW Offense**"]
+    form = form_for("board", draft(bot, deck=deck))
+    assert texts(form) == [] and form.cards.description == "UW Momo v GW Offense"
 
 
 async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
@@ -153,9 +157,11 @@ async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
     side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(75))
     long = {"deck_name": "*" * 60, "opponent": "_" * 60}
     form = form_for("board", draft(bot, deck=f"{main}\nSideboard\n{side}", **long))
-    assert sum(map(len, texts(form))) <= 4000
-    assert r"1 \*\_\~ Long Card Name 0 \~\_\*" in texts(form)[1]
-    for part, total, each in zip(texts(form)[1].split("\n\n"), (75, 150), (1, 2), strict=True):
+    assert len(form.cards.description) == 100  # Discord's limit
+    (cards,) = texts(form)
+    assert len(cards) <= 4000
+    assert "1\u00a0\\*\\_\\~ Long Card Name 0 \\~\\_\\*" in cards
+    for part, total, each in zip(cards.split("\n\n"), (75, 150), (1, 2), strict=True):
         shown = part.count("Name") + part.count("Other")
         assert 0 < shown * each < total
         assert part.endswith(f" …and {total - shown * each} more, not shown")
