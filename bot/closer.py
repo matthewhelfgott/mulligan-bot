@@ -1,4 +1,4 @@
-"""Ends voting on time, with one timer for whichever set ends next."""
+"""Ends voting on time, with one timer for whichever set ends next, and deletes old sets."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 LONGEST_WAIT_S = 3600  # look again at least this often, in case the system clock is corrected
+KEEP_SETS_S = 45 * 24 * 3600  # after voting ended
 
 
 class Closer:
@@ -23,9 +24,10 @@ class Closer:
         """Set the timer again. Call it whenever a set starts or stops being voted on."""
         self.stop()
         next_end = self.bot.store.next_end()
+        wait = LONGEST_WAIT_S
         if next_end is not None:
-            wait = min(max(next_end - time.time(), 0), LONGEST_WAIT_S)
-            self._timer = asyncio.get_running_loop().call_later(wait, self._check)
+            wait = min(max(next_end - time.time(), 0), wait)
+        self._timer = asyncio.get_running_loop().call_later(wait, self._check)
 
     def stop(self) -> None:
         if self._timer is not None:
@@ -36,10 +38,16 @@ class Closer:
         try:
             for set_id in self.bot.store.ended(int(time.time())):
                 self.end(set_id)
+            self.delete_old()
             self.schedule()
         except Exception:
-            log.exception("Ending votes failed. Trying again in a minute")
+            log.exception("Ending votes or deleting old sets failed. Trying again in a minute")
             self._timer = asyncio.get_running_loop().call_later(60, self._check)
+
+    def delete_old(self) -> None:
+        """Their messages stay in Discord."""
+        if deleted := self.bot.store.delete_old_sets(int(time.time()) - KEEP_SETS_S):
+            log.info("Deleted %d old sets", deleted)
 
     def end(self, set_id: int) -> bool:
         """End voting and queue the summary. False if the set isn't being voted on."""

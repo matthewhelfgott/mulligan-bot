@@ -151,6 +151,24 @@ many, how many at 6 and at 5. It shows the counts to confirm, then posts to the 
 - Cards that Scryfall does not know are pointed out before postboard hands are dealt for the first time.
 - Anyone who may start a set in that channel may add hands.
 
+### Deleting a set
+
+**`/mulligan delete`** inside the thread deletes a set: its decklist, hands and votes, and the bot's
+messages for it. What people wrote there stays.
+
+- The person who started the set can do it, or anyone with Manage Threads. It asks first, because it
+  can't be undone. If a post has several sets, it asks which one.
+- The thread is deleted too if the bot made it, nobody has written in it and no other set is there.
+  Discord only allows that with Manage Threads, which is optional: without it, the empty thread stays.
+- The saved data goes at once. The messages follow one at a time, also after a restart.
+- It is refused while the bot is still posting, or while the thread is locked and the bot can't write.
+- Deleting the thread, or its channel, deletes the saved data too. Removing the bot from a server
+  deletes everything from that server.
+- Sets are deleted by themselves 45 days after voting ends. Their messages stay, but the buttons no
+  longer work. This also catches threads and servers that went away while the bot was offline.
+- Backups keep deleted sets until the backups themselves are replaced: the newest 14 nightly copies,
+  and up to 30 days off-site if that is turned on.
+
 ## 3. Dealing hands
 
 - Each hand is an independent shuffle of the full deck, seven cards off the top.
@@ -207,7 +225,8 @@ get around that.
 - Python 3.11 and discord.py, split into `engine/` (pure logic: parsing, sideboarding,
   dealing, tallying), `bot/` (Discord) and `storage/` (SQLite).
 - Bot permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads,
-  Embed Links, Read Message History. No privileged intents.
+  Embed Links, Read Message History. Manage Threads, to delete empty threads, can be left out. No
+  privileged intents.
 - Arena prints some cards under its own names. Those are looked up one by one if the grouped request
   doesn't know them, and only an exact match counts, so typos are still pointed out.
 - Card types (for lands first and lands in the summary) come from Scryfall, cached locally, looked up
@@ -218,12 +237,13 @@ get around that.
   was sent but not recorded.
 - Threads are set to stay open for 7 days, and voting time is at most 7 days. The clock starts once
   everything is posted, so a delay in posting never uses up voting time.
-- Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept: there is
-  no way yet to delete a set, or everything from one server.
+- Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
+  deleted.
 - User text can't mention anyone or break formatting. Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status), `batches` (seed, who asked, end
   time), `hands` (batch, board, number, size, play/draw, cards, message) and `votes` (hand, user,
-  choice, time; one per user and hand).
+  choice, time; one per user and hand). `removals` has the IDs of deleted sets' messages until they
+  are gone from Discord.
 - Starting a set: anyone who can create public threads in the chosen channel. The bot checks the
   user's own permission there, not just its own.
 - Ending voting early: the person who started the set, or anyone with Manage Threads. It asks first.
@@ -232,7 +252,7 @@ get around that.
 - Lost permission or a locked thread while posting: pause, tell the starter, offer Resume. Paused
   sets are also tried again whenever the bot reconnects.
 - No connection to Discord: keep trying, up to 10 minutes apart, for as long as it takes.
-- Deleted thread: close the set and cancel its timer.
+- Deleted thread: delete its sets.
 - Deleted hand: its saved votes still count.
 - **End voting now** or **Deal more hands** while still posting: refuse until it finishes.
 - **Create thread** pressed twice: only one thread is made.

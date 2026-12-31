@@ -10,13 +10,15 @@ takes votes, posts a summary, and can add more hands to the same thread.
    application.
 2. Under Installation, use the scopes `bot` and `applications.commands` with these permissions: View
    Channels, Send Messages, Create Public Threads, Send Messages in Threads, Embed Links, Read
-   Message History. Save, then open the install link and choose your test server.
+   Message History, Manage Threads. Save, then open the install link and choose your test server.
+   Manage Threads is only for deleting a set's thread when nothing else is in it. The bot works
+   without it, but then leaves the empty thread behind.
 3. Under Bot, copy the token. Copy `.env.example` to `.env` and put the token in it. Never share or
    commit that file.
 4. For testing, set `DEV_GUILD_ID` in `.env` so the commands only appear on that server, and at once.
    To get the ID, turn on Developer Mode in Discord's Advanced settings, then right-click the server
    and choose Copy Server ID. If you clear it later, that server shows each command twice until the
-   bot is removed and added again.
+   bot is removed and added again, which also deletes that server's sets.
 5. Install and start it with Python 3.11. On Windows:
 
    ```
@@ -29,6 +31,9 @@ takes votes, posts a summary, and can add more hands to the same thread.
    `/mulligan new` in a channel.
 
 The bot keeps each vote with the voter's Discord ID and name, so that **Who voted what** can show it.
+`/mulligan delete` in a thread deletes a set and its messages. Sets are also deleted when their thread
+is deleted, when the bot is removed from the server, and 45 days after voting ends. Backups keep them
+a little longer: the newest 14 nightly copies, and up to 30 days off-site if you turn that on.
 
 Card names are sent to [Scryfall](https://scryfall.com) to find out which are lands. Nothing else
 leaves the bot except what it posts on Discord.

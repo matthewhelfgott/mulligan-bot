@@ -41,8 +41,6 @@ async def _may_add(interaction: discord.Interaction, s: MulliganSet) -> bool:
     """Whether hands can be added now, by this person. Says why not."""
     if not may_add_hands(interaction, s.channel_id):
         await reply(interaction, "You don't have permission to add hands here.")
-    elif s.status == "dead":
-        await reply(interaction, "I don't have this set any more.")
     elif s.status == "paused":
         await offer_resume(interaction, s.id)
     elif s.status not in ("voting", "closed"):
@@ -98,7 +96,10 @@ class MoreForm(Form, title="Deal more hands"):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         store = interaction.client.store
         s = store.get(self.set_id)
-        if s is None or not await _may_add(interaction, s):
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+            return
+        if not await _may_add(interaction, s):
             return
         board = Board((self.board.component.values or [Board.PRE.value])[0])
         try:
@@ -221,7 +222,10 @@ class DealButton(
     async def pressed(self, interaction: discord.Interaction) -> None:
         bot = interaction.client
         s = bot.store.get(self.set_id)
-        if s is None or not await _may_add(interaction, s):
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+            return
+        if not await _may_add(interaction, s):
             return
         if s.status == "closed" and not self.ended:
             await interaction.response.edit_message(
