@@ -17,6 +17,7 @@ from bot.client import MulliganBot
 from bot.closer import KEEP_SETS_S
 from bot.config import Config
 from bot.more import MoreForm
+from bot.panel import DRAFT_LIFE_S
 from bot.remover import Remover
 from bot.results import ThreadButton
 from bot.resume import ResumeButton
@@ -477,6 +478,16 @@ async def test_old_sets_are_deleted_and_their_messages_stay(bot):
     bot.conn.execute("UPDATE batches SET created_at = ?", (old,))
     bot.closer.delete_old()
     assert bot.store.get(open_set) and bot.store.get(never_posted) is None
+    bot.closer.stop()
+
+
+async def test_unfinished_setups_are_deleted_after_a_day_by_the_timer(bot):
+    old, recent = draft(bot).id, draft(bot).id
+    created_at = "UPDATE sets SET created_at = ? WHERE id = ?"
+    bot.conn.execute(created_at, (NOW - DRAFT_LIFE_S - 60, old))
+    bot.conn.execute(created_at, (NOW - DRAFT_LIFE_S + 3600, recent))
+    bot.closer._check()
+    assert bot.store.get(old) is None and bot.store.get(recent)
     bot.closer.stop()
 
 

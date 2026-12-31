@@ -179,7 +179,7 @@ messages for it. What people wrote there stays.
 - Sets are deleted by themselves 45 days after voting ends. Their messages stay, but the buttons no
   longer work. This also catches threads and servers that went away while the bot was offline.
 - Backups keep deleted sets until the backups themselves are replaced: the newest 14 nightly copies,
-  and up to 30 days off-site if that is turned on.
+  and up to 30 days off-site if that is turned on, plus any time in the cloud storage's trash.
 
 ## 3. Dealing hands
 

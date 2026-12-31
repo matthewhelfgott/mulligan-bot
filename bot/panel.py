@@ -211,7 +211,9 @@ async def refresh(interaction: discord.Interaction, set_id: int) -> None:
     bot = interaction.client
     if not interaction.response.is_done():
         await interaction.response.defer()
-    s = bot.store.get(set_id)
+    s = await own_draft(interaction, set_id)  # it may have expired just now
+    if s is None:
+        return
     check = set_check(s)
     # A list that can't be posted may be very long, and looking up all of it would take a while.
     names = [] if check.deck.too_big else [c.name for c in check.deck.main]
