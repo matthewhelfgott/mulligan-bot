@@ -23,7 +23,7 @@ hands have separate buttons, since one form can't hold both. The decklist can be
 |---|---|
 | Channel | The channel the command was used in. Text channels and forums are offered |
 | Where in a forum | The post the command was used in, or a new post |
-| Thread name | `UW Momo v GW Offense - 2026-12-29` (Discord's limit is 100 characters) |
+| Thread name | `UW Momo v GW Offense - 2026-12-29` (Discord's limit is 100 characters). If that name is used in the channel or forum, it gets a number: `… - 2026-12-29 (2)` |
 | Preboard hands | 8 total: 8 at 7 cards, 0 at 6, 0 at 5 |
 | Postboard hands | 0 until a postboard deck is given, then 8 total, all at 7 cards |
 | Sideboarding | None. Either ins and outs, or a full postboard list |

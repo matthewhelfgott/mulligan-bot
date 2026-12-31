@@ -18,6 +18,19 @@ def test_long_names_are_cut_but_the_date_stays(a, b):
     assert len(name) == 100 and name.endswith(" - 2026-12-29") and " v " in name
 
 
+def test_a_used_name_gets_the_next_number():
+    name = "UW Momo v GW Offense - 2026-12-29"
+    assert thread_name("UW Momo", "GW Offense", DAY, {name}) == f"{name} (2)"
+    assert thread_name("UW Momo", "GW Offense", DAY, {name, f"{name} (2)"}) == f"{name} (3)"
+    assert thread_name("UW Momo", "GW Offense", DAY, {f"{name} (2)"}) == name
+
+
+def test_a_numbered_long_name_still_fits():
+    used = {thread_name("x" * 60, "y" * 60, DAY)}
+    name = thread_name("x" * 60, "y" * 60, DAY, used)
+    assert len(name) == 100 and name.endswith("… - 2026-12-29 (2)")
+
+
 def test_a_matchup_fits_its_room():
     assert matchup("UW  Momo", "GW Offense", 20) == "UW Momo v GW Offense"
     assert matchup("UW Momo", "GW Offense", 19) == "UW Momo v GW Offen…"

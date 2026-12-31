@@ -371,6 +371,67 @@ async def test_a_second_set_with_the_same_name_gets_its_own_thread(bot):
     assert len(bot.channel.threads) == 2
 
 
+async def panel_name(bot, set_id, label="Thread name"):
+    it = press(bot)
+    await button("check", set_id).callback(it)
+    return fields(it.edit_original_response.call_args.kwargs["embed"])[label]
+
+
+async def test_a_used_name_gets_a_number_on_the_panel_and_the_thread(bot):
+    first, _ = await created(bot)
+    name = bot.store.get(first).thread_name
+    second = draft(bot)
+    assert await panel_name(bot, second.id) == f"{name} (2)"  # before the thread is there
+    await bot.poster.post(first)
+    await button("create", second.id).callback(press(bot))
+    await bot.poster.post(second.id)
+    assert [t.name for t in bot.channel.threads] == [name, f"{name} (2)"]
+    bot.channel.threads.clear()  # Discord doesn't list archived threads
+    assert await panel_name(bot, draft(bot).id) == f"{name} (3)"
+    assert await panel_name(bot, draft(bot, opponent="Mono Red").id) == name_for(
+        draft(bot, opponent="Mono Red")
+    )
+    # Another channel has its own names, but there too someone else's post counts.
+    s = draft(bot, channel_id=bot.forum.id)
+    assert await panel_name(bot, s.id, "Name of the new post") == name
+    forum_post(bot, name)
+    assert await panel_name(bot, s.id, "Name of the new post") == f"{name} (2)"
+
+
+async def test_a_typed_name_never_gets_a_number(bot):
+    for _ in range(2):
+        set_id, _ = await created(bot, thread_name="Testing")
+        await bot.poster.post(set_id)
+    assert [t.name for t in bot.channel.threads] == ["Testing", "Testing"]
+
+
+async def test_an_untouched_numbered_name_still_follows_the_deck_names(bot):
+    await created(bot)
+    s, it = draft(bot), press(bot)
+    await button("names", s.id).callback(it)
+    form = it.response.send_modal.call_args.args[0]
+    assert form.shown.endswith(" (2)")
+    await fill(form, press(bot), opponent="Mono Red", thread=form.shown)
+    assert bot.store.get(s.id).thread_name is None
+
+
+async def test_after_a_crash_each_set_finds_its_own_thread(bot):
+    first, _ = await created(bot)
+    second, _ = await created(bot)
+    names = [bot.store.get(i).thread_name for i in (first, second)]
+    lost = await bot.channel.create_thread(name=names[1])  # made, but never saved
+    await bot.poster.post(first)
+    await bot.poster.post(second)
+    assert bot.store.get(second).thread_id == lost.id != bot.store.get(first).thread_id
+    assert sorted(t.name for t in bot.channel.threads) == sorted(names)
+
+
+async def test_hands_in_an_existing_post_do_not_use_up_a_name(bot):
+    s = draft(bot, channel_id=bot.forum.id, thread_id=forum_post(bot).id, pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    assert bot.store.thread_names(bot.forum.id) == set()
+
+
 async def failing(bot, exc):
     set_id, it = await created(bot)
     original = bot.channel.create_thread.side_effect

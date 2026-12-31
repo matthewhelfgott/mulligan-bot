@@ -6,7 +6,7 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -58,9 +58,17 @@ def set_check(s: MulliganSet) -> Check:
     return check_setup(s.deck_text, s.board_text, s.pre, s.post)
 
 
-def name_for(s: MulliganSet) -> str:
+def name_for(s: MulliganSet, used: Container[str] = ()) -> str:
+    """The name someone typed, or else a default name that isn't used yet."""
     day = datetime.fromtimestamp(s.created_at).date()
-    return s.thread_name or thread_name(s.deck_name, s.opponent, day)
+    return s.thread_name or thread_name(s.deck_name, s.opponent, day, used)
+
+
+def used_names(bot: MulliganBot, s: MulliganSet) -> set[str]:
+    """The names of the threads in a draft's channel. Discord doesn't list archived ones, but the
+    bot's own are saved."""
+    threads = getattr(bot.get_channel(s.channel_id), "threads", ())
+    return bot.store.thread_names(s.channel_id) | {t.name for t in threads}
 
 
 # ----------------------------------------------------------------------------------- the panel
@@ -115,7 +123,7 @@ def render(
         embed.add_field(name="Where", value=f"In the post <#{s.thread_id}>", inline=False)
     else:
         label = "Name of the new post" if is_forum(channel) else "Thread name"
-        embed.add_field(name=label, value=plain(name_for(s)), inline=False)
+        embed.add_field(name=label, value=plain(name_for(s, used_names(bot, s))), inline=False)
     embed.add_field(name="Deck", value=size, inline=False)
     embed.add_field(name="Preboard", value=s.pre.describe(), inline=False)
     embed.add_field(name="Postboard", value=s.post.describe(), inline=False)
@@ -461,7 +469,8 @@ class PanelButton(
         elif self.action == "create":
             await create(interaction, s)
         else:
-            await interaction.response.send_modal(form_for(self.action, s))
+            used = used_names(interaction.client, s)
+            await interaction.response.send_modal(form_for(self.action, s, used))
 
 
 async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
@@ -481,7 +490,9 @@ async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
         hands = deal(deck, counts, board=board, seed=seed, turns=s.turn_choice, lands=lands)
         batches.append((board, seed, hands))
     store = interaction.client.store
-    store.edit_draft(s.id, thread_name=name_for(s))
+    # An existing post keeps its own name, so none is saved for it.
+    name = None if s.thread_id else name_for(s, used_names(interaction.client, s))
+    store.edit_draft(s.id, thread_name=name)
     ends_at = now + s.vote_hours * 3600
     if not store.start(s.id, batches, asked_by=interaction.user.id, now=now, ends_at=ends_at):
         await reply(interaction, "This set has already been created.")
@@ -549,9 +560,9 @@ class NewSetForm(Form, title="New mulligan set"):
 
 
 class NamesForm(Form, title="Names and time"):
-    def __init__(self, s: MulliganSet) -> None:
+    def __init__(self, s: MulliganSet, used: Container[str]) -> None:
         super().__init__()
-        self.set_id, self.shown = s.id, name_for(s)
+        self.set_id, self.shown = s.id, name_for(s, used)
         self.deck = text_field("Your deck's name", s.deck_name, max_length=NAME_MAX)
         self.opponent = text_field("Opposing deck", s.opponent, max_length=NAME_MAX)
         self.thread = None  # an existing post keeps its name
@@ -667,7 +678,9 @@ class HandsForm(Form):
         )
 
 
-def form_for(action: str, s: MulliganSet) -> Form:
+def form_for(action: str, s: MulliganSet, used: Container[str] = ()) -> Form:
+    if action == "names":
+        return NamesForm(s, used)
     if action in ("pre", "post"):
         return HandsForm(s, Board(action))
-    return {"names": NamesForm, "deck": DeckForm, "board": BoardForm}[action](s)
+    return {"deck": DeckForm, "board": BoardForm}[action](s)
