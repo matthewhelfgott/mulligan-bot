@@ -15,6 +15,7 @@ from bot import panel
 from bot import voting as voting_module
 from bot.client import MulliganBot
 from bot.config import Config
+from bot.more import MoreForm
 from bot.panel import (
     ChannelPicker,
     NewSetForm,
@@ -126,6 +127,51 @@ async def test_sideboarding_turns_postboard_hands_on_and_off(bot):
     assert bot.store.get(s.id).post_total == 16  # editing keeps the count
     await fill(form_for("board", bot.store.get(s.id)), press(bot), cards="")
     assert bot.store.get(s.id).post_total == 0
+
+
+def texts(form):
+    return [c["content"] for c in form.to_dict()["components"] if c["type"] == 10]
+
+
+async def test_the_sideboarding_form_shows_the_matchup_and_the_deck(bot):
+    form = form_for("board", draft(bot, deck_name="UW *Momo*", opponent="GW_Offense_"))
+    assert [c["type"] for c in form.to_dict()["components"]] == [10, 18, 10]  # text, box, text
+    assert texts(form) == [
+        "**UW \\*Momo\\* v GW\\_Offense\\_**",
+        "**Main deck (60):** 4 Momo, Friendly Flier · 3 Practiced Offense · 1 Get Lost · 52 Plains"
+        "\n\n**Sideboard (3):** 1 Practiced Offense · 2 Seam Rip",
+    ]
+
+
+@pytest.mark.parametrize("deck", ["https://moxfield.com/decks/x", "nothing here"])
+async def test_without_a_readable_deck_the_form_only_shows_the_matchup(bot, deck):
+    assert texts(form_for("board", draft(bot, deck=deck))) == ["**UW Momo v GW Offense**"]
+
+
+async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
+    main = "\n".join(f"1 *_~ Long Card Name {i} ~_*" for i in range(75))
+    side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(75))
+    long = {"deck_name": "*" * 60, "opponent": "_" * 60}
+    form = form_for("board", draft(bot, deck=f"{main}\nSideboard\n{side}", **long))
+    assert sum(map(len, texts(form))) <= 4000
+    assert r"1 \*\_\~ Long Card Name 0 \~\_\*" in texts(form)[1]
+    for part, total, each in zip(texts(form)[1].split("\n\n"), (75, 150), (1, 2), strict=True):
+        shown = part.count("Name") + part.count("Other")
+        assert 0 < shown * each < total
+        assert part.endswith(f" …and {total - shown * each} more, not shown")
+
+
+async def test_more_hands_names_the_matchup_where_it_asks_for_sideboarding(bot):
+    s = draft(bot)
+    parts = MoreForm(s, ask_sideboarding=True).to_dict()["components"]
+    assert len(parts) == 5  # Discord's limit
+    assert parts[-1]["description"] == (
+        "UW Momo v GW Offense. Ins and outs, or the full postboard list."
+    )
+    bot.store.edit_draft(s.id, deck_name="x" * 60, opponent="y" * 60)
+    form = MoreForm(bot.store.get(s.id), ask_sideboarding=True)
+    hint = form.swaps.description
+    assert len(hint) == 100 and "… v y" in hint and hint.endswith("the full postboard list.")
 
 
 async def test_bad_numbers_are_refused_and_nothing_changes(bot):

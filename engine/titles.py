@@ -14,13 +14,18 @@ MARKS = {7: "🟩", 6: "🟨", 5: "🟥"}
 def thread_name(deck: str, opponent: str, day: date) -> str:
     """`UW Momo v GW Offense - 2026-12-29`. Long deck names are cut, never the date."""
     ending = f" - {day.isoformat()}"
-    room = THREAD_NAME_MAX - len(ending) - len(" v ")
+    return matchup(deck, opponent, THREAD_NAME_MAX - len(ending)) + ending
+
+
+def matchup(deck: str, opponent: str, room: int) -> str:
+    """`UW Momo v GW Offense`, with long names cut to fit in `room` characters."""
+    room -= len(" v ")
     deck, opponent = " ".join(deck.split()), " ".join(opponent.split())
     # A short name leaves its unused room to the other one.
     half = room // 2
     deck_room = max(half, room - len(opponent))
     deck = _cut(deck, deck_room)
-    return f"{deck} v {_cut(opponent, room - len(deck))}{ending}"
+    return f"{deck} v {_cut(opponent, room - len(deck))}"
 
 
 def hand_title(hand: Hand, opponent: str) -> str:

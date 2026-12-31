@@ -21,10 +21,10 @@ from bot.permissions import (
     needs_tag,
     usable_tags,
 )
-from bot.text import block, plain, swap_lines
+from bot.text import block, plain, short_list, swap_lines
 from bot.ui import Form, Pressable, reply
 from engine.deal import Board, Turns, deal
-from engine.decklist import MAX_LENGTH
+from engine.decklist import MAX_LENGTH, read_decklist
 from engine.setup import (
     DEFAULT_HANDS,
     Check,
@@ -51,6 +51,7 @@ _TURNS = {
 _ASK_TIMEOUT_S = 5
 MAX_OPTIONS = 25  # Discord's limit for a menu
 _NOTES_MAX = 1000  # an embed field's limit is 1,024
+_LIST_MAX = 3000  # a form's texts can have 4,000 characters together
 
 
 def set_check(s: MulliganSet) -> Check:
@@ -612,7 +613,12 @@ class BoardForm(Form, title="Sideboarding"):
             required=False,
             placeholder="-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath",
         )
+        names = f"**{plain(s.deck_name)} v {plain(s.opponent)}**"
+        self.add_item(discord.ui.TextDisplay(names))
         self.add_item(self.cards)
+        # Below the box, so that on a phone a long list doesn't push the box off the screen.
+        if cards := short_list(read_decklist(s.deck_text), _LIST_MAX):
+            self.add_item(discord.ui.TextDisplay(cards))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         s = await own_draft(interaction, self.set_id)
