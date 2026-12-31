@@ -36,19 +36,19 @@ class Cards:
             ask = {
                 key: name
                 for key, name in by_key.items()
-                if key not in known or (known[key][0] is None and known[key][1] < now - ASK_AGAIN_S)
+                if key not in known or _ask_again(known[key], now)
             }
             try:
                 for i in range(0, len(ask), PER_REQUEST):
                     if i:
                         await asyncio.sleep(GAP_S)
                     part = dict(list(ask.items())[i : i + PER_REQUEST])
-                    lands = match_up(part, await self._fetch(part.values()))
-                    missing = [key for key, land in lands.items() if land is None]
+                    cards = match_up(part, await self._fetch(part.values()))
+                    missing = [key for key, faces in cards.items() if faces is None]
                     for key in missing[:MAX_SINGLE]:
                         await asyncio.sleep(GAP_S)
-                        lands[key] = other_name(key, await self._fetch_named(part[key]))
-                    self.store.save_cards(lands, now)
+                        cards[key] = other_name(key, await self._fetch_named(part[key]))
+                    self.store.save_cards(cards, now)
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
                 log.warning("Scryfall lookup failed: %r", exc)
                 return False
@@ -82,6 +82,16 @@ class Cards:
         found = self.store.lands(card_key(name) for name in names)
         return {key: land for key, land in found.items() if land is not None}
 
+    def lands_to_deal(self, names: Iterable[str]) -> dict[str, bool]:
+        """Like `lands`, but without spells that can be played as a land. A hand with one isn't
+        sure to be a mulligan, so it is dealt like a hand with an unknown card."""
+        rows = self.store.card_rows(card_key(name) for name in names)
+        return {
+            key: row["land"]
+            for key, row in rows.items()
+            if row["land"] is not None and not row["land_back"]
+        }
+
     def unknown(self, names: Iterable[str]) -> list[str]:
         """The names that Scryfall was asked about and doesn't know."""
         names = list(names)
@@ -89,11 +99,20 @@ class Cards:
         return [name for name in names if found.get(card_key(name), True) is None]
 
 
-def match_up(asked: dict[str, str], reply: dict) -> dict[str, bool | None]:
-    """Scryfall's reply as land or not by key. None: not found."""
+def _ask_again(row: dict, now: int) -> bool:
+    if row["land"] is None:
+        return row["checked_at"] < now - ASK_AGAIN_S
+    return row["land_back"] is None  # saved before the bot asked about backs
+
+
+Faces = tuple[bool, bool]  # whether the card is a land, and whether its back can be played as one
+
+
+def match_up(asked: dict[str, str], reply: dict) -> dict[str, Faces | None]:
+    """Scryfall's reply by key. None: not found."""
     missing = {item.get("name") for item in reply["not_found"]}
     found = [key for key, name in asked.items() if name not in missing]
-    lands: dict[str, bool | None] = {key: None for key in asked if key not in found}
+    cards: dict[str, Faces | None] = {key: None for key in asked if key not in found}
     # Cards come back in the order asked. That also covers a card found by another of its names.
     if len(found) == len(reply["data"]):
         pairs = zip(found, reply["data"], strict=True)
@@ -101,12 +120,12 @@ def match_up(asked: dict[str, str], reply: dict) -> dict[str, bool | None]:
         pairs = ((card_key(card["name"]), card) for card in reply["data"])
     for key, card in pairs:
         if key in asked:
-            lands[key] = is_land(card)
-    return lands
+            cards[key] = faces(card)
+    return cards
 
 
-def other_name(key: str, card: dict | None) -> bool | None:
-    """Land or not, if the card really has this name. A near miss is a typo, not a match."""
+def other_name(key: str, card: dict | None) -> Faces | None:
+    """The card's faces, if the card really has this name. A near miss is a typo, not a match."""
     if card is None:
         return None
     names = [
@@ -114,8 +133,11 @@ def other_name(key: str, card: dict | None) -> bool | None:
         for face in (card, *card.get("card_faces", ()))
         for field in ("name", "printed_name", "flavor_name")
     ]
-    return is_land(card) if key in {card_key(name) for name in names if name} else None
+    return faces(card) if key in {card_key(name) for name in names if name} else None
 
 
-def is_land(card: dict) -> bool:
-    return "Land" in card["type_line"].split(" // ")[0].split()
+def faces(card: dict) -> Faces:
+    """A back that the card only turns into, instead of being played as, doesn't count."""
+    front, _, back = card["type_line"].partition(" // ")
+    is_land = "Land" in front.split()
+    return is_land, not is_land and card.get("layout") == "modal_dfc" and "Land" in back.split()

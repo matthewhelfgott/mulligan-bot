@@ -473,7 +473,7 @@ async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
         decks[Board.POST] = (check.postboard.main, s.post)
     for board, (deck, counts) in decks.items():
         seed = secrets.randbits(63)
-        lands = interaction.client.cards.lands(c.name for c in deck)
+        lands = interaction.client.cards.lands_to_deal(c.name for c in deck)
         hands = deal(deck, counts, board=board, seed=seed, turns=s.turn_choice, lands=lands)
         batches.append((board, seed, hands))
     store = interaction.client.store

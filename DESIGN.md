@@ -174,7 +174,8 @@ messages for it. What people wrote there stays.
 - Each hand is an independent shuffle of the full deck, seven cards off the top.
 - Hands with no lands or all lands are dealt again. They are always mulligans, so there is nothing to
   discuss. Hands with a card that couldn't be looked up are kept, and so is every hand from a deck
-  without both lands and spells.
+  without both lands and spells. So is a hand with a spell that can be played as a land, such as Sink
+  into Stupor: it may be a real decision. Those cards count as spells everywhere else.
 - The random seed of each batch is stored, so it can be reproduced or checked,
   given the same card types.
 

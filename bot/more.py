@@ -253,7 +253,7 @@ class DealButton(
             seed=seed,
             first=before + 1,
             turns=s.turn_choice,
-            lands=bot.cards.lands(c.name for c in deck),
+            lands=bot.cards.lands_to_deal(c.name for c in deck),
         )
         added = bot.store.add_hands(
             s.id,
