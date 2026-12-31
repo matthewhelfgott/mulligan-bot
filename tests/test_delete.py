@@ -516,7 +516,7 @@ async def test_the_timer_runs_with_no_votes_open(bot):
 
 async def test_a_form_for_a_deleted_set_says_so(bot):
     set_id, _, thread_id = await voting(bot)
-    form = MoreForm(bot.store.get(set_id), ask_sideboarding=False)
+    form = MoreForm(bot.store.get(set_id))
     bot.store.forget_set(set_id)
     it = press(bot, channel_id=thread_id)
     await form.on_submit(it)

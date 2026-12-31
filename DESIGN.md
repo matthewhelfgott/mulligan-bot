@@ -80,9 +80,8 @@ cards or none is an error, and nothing is posted until it is fixed. If the deckl
 cards coming in need their full names.
 
 The form shows both deck names in the box's help text, and the decklist in short below the box. The box
-comes first, because Discord only puts the cursor in it if nothing is above it. Where **Deal more hands**
-asks for sideboarding, it has no room for the list, which is in the thread already, so it shows only the
-names.
+comes first, because Discord only puts the cursor in it if nothing is above it, and a phone's keyboard
+would cover it further down. **Deal more hands** asks for sideboarding in the same form.
 
 ## 2. What gets posted
 
@@ -148,6 +147,10 @@ turned off. Emoji reactions were dropped because people can pick both.
 
 **Deal more hands**, or `/mulligan more` inside the thread, opens a short form: pre or post, how
 many, how many at 6 and at 5. It shows the counts to confirm, then posts to the same thread.
+
+If postboard is chosen and the set has no sideboarding yet, an **Add sideboarding** button comes first,
+because Discord can't open one form from another. Until postboard hands are posted, **Change
+sideboarding** corrects it, and the numbers don't have to be entered again.
 
 - Uses the lists already saved.
 - Numbering continues: after (Post) Hand 16 comes (Post) Hand 17.
