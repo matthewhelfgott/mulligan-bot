@@ -160,7 +160,8 @@ messages for it. What people wrote there stays.
   can't be undone. If a post has several sets, it asks which one.
 - The thread is deleted too if the bot made it, nobody has written in it and no other set is there.
   Discord only allows that with Manage Threads, which is optional: without it, the empty thread stays.
-- The saved data goes at once. The messages follow one at a time, also after a restart.
+- The saved data goes at once, also from the database's files. If a backup is running just then, those
+  are cleared within about an hour. The messages follow one at a time, also after a restart.
 - It is refused while the bot is still posting, or while the thread is locked and the bot can't write.
 - Deleting the thread, or its channel, deletes the saved data too. Removing the bot from a server
   deletes everything from that server.

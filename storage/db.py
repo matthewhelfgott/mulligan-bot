@@ -18,7 +18,8 @@ def connect(path: Path | str) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     # isolation_level=None: we manage transactions explicitly via transaction().
-    conn = sqlite3.connect(path, isolation_level=None)
+    # timeout: a backup can be reading, and Discord wants an answer within 3 seconds.
+    conn = sqlite3.connect(path, isolation_level=None, timeout=1)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")

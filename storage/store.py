@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 
 from engine.deal import Board, Hand, HandCounts, Turns
 from engine.tally import Votes
 from storage.db import transaction
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,26 @@ class Ballot:
 class Store:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
+        self._uncleared = False  # whether deleted text may still be in the database's files
+
+    @contextmanager
+    def _deleting(self) -> Iterator[sqlite3.Connection]:
+        """A transaction that also clears what it deleted from the database's files. Otherwise it
+        can still be read there: in SQLite's log, and in bits left behind when rows were moved."""
+        before = self.conn.total_changes
+        with transaction(self.conn) as conn:
+            yield conn
+        self._uncleared |= self.conn.total_changes != before
+        if not self._uncleared:
+            return
+        try:
+            self.conn.execute("VACUUM")
+            busy = self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        except sqlite3.Error as exc:  # the rows are deleted all the same
+            busy = exc
+        self._uncleared = bool(busy)
+        if busy:  # such as during a backup. Old sets are deleted hourly, which tries again
+            log.warning("Deleted data is still in the database's files for now: %r", busy)
 
     # ------------------------------------------------------------------ sets
 
@@ -137,14 +161,14 @@ class Store:
         return done.rowcount == 1
 
     def delete_draft(self, set_id: int) -> bool:
-        with transaction(self.conn):
+        with self._deleting():
             done = self.conn.execute(
                 "DELETE FROM sets WHERE id = ? AND status = 'draft'", (set_id,)
             )
         return done.rowcount == 1
 
     def delete_old_drafts(self, before: int) -> int:
-        with transaction(self.conn):
+        with self._deleting():
             done = self.conn.execute(
                 "DELETE FROM sets WHERE status = 'draft' AND created_at < ?", (before,)
             )
@@ -153,7 +177,7 @@ class Store:
     def delete_set(self, set_id: int) -> bool:
         """Delete a set and all that belongs to it, and plan the removal of its messages. False if
         it is gone already, or is being posted."""
-        with transaction(self.conn) as conn:
+        with self._deleting() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO removals (message_id, guild_id, thread_id) "
                 "SELECT p.message_id, s.guild_id, s.thread_id FROM posts p "
@@ -169,12 +193,12 @@ class Store:
 
     def forget_set(self, set_id: int) -> None:
         """Delete a set whose thread is gone."""
-        with transaction(self.conn):
+        with self._deleting():
             self.conn.execute("DELETE FROM sets WHERE id = ?", (set_id,))
 
     def forget_thread(self, thread_id: int) -> int:
         """Delete the sets of a thread that is gone. A draft can still go elsewhere."""
-        with transaction(self.conn):
+        with self._deleting():
             done = self.conn.execute(
                 "DELETE FROM sets WHERE thread_id = ? AND status != 'draft'", (thread_id,)
             )
@@ -182,7 +206,7 @@ class Store:
 
     def forget_channel(self, channel_id: int) -> int:
         """Delete the sets of a channel or forum that is gone, and its threads with it."""
-        with transaction(self.conn):
+        with self._deleting():
             done = self.conn.execute(
                 "DELETE FROM sets WHERE channel_id = ? AND status != 'draft'", (channel_id,)
             )
@@ -190,7 +214,7 @@ class Store:
 
     def forget_guild(self, guild_id: int) -> int:
         """Delete everything from one server."""
-        with transaction(self.conn) as conn:
+        with self._deleting() as conn:
             conn.execute("DELETE FROM removals WHERE guild_id = ?", (guild_id,))
             done = conn.execute("DELETE FROM sets WHERE guild_id = ?", (guild_id,))
         return done.rowcount
@@ -198,7 +222,7 @@ class Store:
     def delete_old_sets(self, before: int) -> int:
         """Delete sets whose voting ended before then. One that never got that far counts from when
         its newest hands were dealt. `dead`: older versions kept sets whose thread was gone."""
-        with transaction(self.conn):
+        with self._deleting():
             done = self.conn.execute(
                 "DELETE FROM sets WHERE status = 'dead' OR (status IN ('paused', 'closed') "
                 "AND COALESCE(closed_at, (SELECT MAX(b.created_at) FROM batches b "

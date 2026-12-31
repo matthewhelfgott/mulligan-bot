@@ -56,7 +56,14 @@ async def delete(interaction: discord.Interaction) -> None:
     sets = interaction.client.store.in_thread(interaction.channel_id)
     # With none of their own, asking about the newest says who can delete it.
     sets = [s for s in sets if may_manage(interaction, s)] or sets[:1]
-    if not sets:
+    if not sets and interaction.client.store.messages_to_remove(interaction.channel_id):
+        await reply(interaction, "The set is deleted. I'm still removing its messages.")
+    elif not sets and isinstance(interaction.channel, discord.Thread):
+        await reply(
+            interaction,
+            "No set is saved in this thread. Messages left from an old one can be removed by hand.",
+        )
+    elif not sets:
         await reply(interaction, "Use this in the thread that has the hands.")
     elif len(sets) == 1:
         await ask_to_delete(interaction, sets[0])

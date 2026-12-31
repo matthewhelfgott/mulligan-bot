@@ -1,8 +1,10 @@
 """Deleting sets: by hand, with their thread or server, and after a while."""
 
 import asyncio
+import sqlite3
 import time
-from datetime import timedelta
+from contextlib import closing
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -49,10 +51,15 @@ async def test_deleting_asks_first_then_removes_data_and_messages(bot):
     it = press(bot, channel_id=thread_id)
     await bot_client.delete.callback(it)
     assert "can't be undone" in said(it) and bot.store.get(set_id)
+    started = datetime.fromtimestamp(bot.store.get(set_id).created_at)
+    assert f"UW Momo v GW Offense** ({started:%b %d, %H:%M})?" in said(it)
     (yes,) = it.response.send_message.call_args.kwargs["view"].children
     it = press(bot, channel_id=thread_id)
     await yes.callback(it)
     assert set(rows(bot)) == {"removals"}  # the data goes at once
+    again = press(bot, channel_id=thread_id)
+    await bot_client.delete.callback(again)
+    assert "still removing its messages" in said(again)
     await settle(bot)
     assert rows(bot) == {}
     assert len(thread.messages) == 2 and not any(m.embeds for m in thread.messages)
@@ -62,6 +69,47 @@ async def test_deleting_asks_first_then_removes_data_and_messages(bot):
     it = press(bot, channel_id=thread_id)
     await VoteButton(hand, True).callback(it)
     assert "don't have this hand" in said(it)
+    bot.closer.stop()
+
+
+async def test_a_thread_without_saved_sets_says_so(bot):
+    set_id, _, thread_id = await voting(bot)
+    bot.store.forget_set(set_id)
+    it = press(bot, channel_id=thread_id)
+    it.channel = bot.channel.threads[0]
+    await bot_client.delete.callback(it)
+    assert "No set is saved in this thread." in said(it)
+    it = press(bot)
+    await bot_client.delete.callback(it)
+    assert "Use this in the thread" in said(it)
+    bot.closer.stop()
+
+
+def in_files(folder, text):
+    return any(text.encode() in p.read_bytes() for p in folder.glob("t.db*"))
+
+
+async def test_deleted_text_leaves_the_database_files(bot, tmp_path):
+    set_id, hand, _ = await voting(bot)
+    bot.store.vote(hand, 5, "Annabel", True, 1)
+    assert in_files(tmp_path, "Annabel") and in_files(tmp_path, "UW Momo")
+    assert bot.store.delete_set(set_id)
+    assert not in_files(tmp_path, "Annabel") and not in_files(tmp_path, "UW Momo")
+    # Rebuilt, as cleared pages can still hold bits of rows that were moved.
+    assert bot.conn.execute("PRAGMA freelist_count").fetchone()[0] == 0
+    bot.closer.stop()
+
+
+async def test_deleting_works_while_the_database_is_being_read(bot, tmp_path):
+    set_id, _, _ = await voting(bot)
+    bot.conn.execute("PRAGMA busy_timeout = 0")
+    with closing(sqlite3.connect(tmp_path / "t.db")) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM sets").fetchall()
+        assert bot.store.delete_set(set_id) and bot.store.get(set_id) is None
+        assert in_files(tmp_path, "UW Momo")
+    bot.closer.delete_old()  # hourly
+    assert not in_files(tmp_path, "UW Momo")
     bot.closer.stop()
 
 
