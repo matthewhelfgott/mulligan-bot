@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from engine.deal import Board, Hand
-from engine.titles import hand_title, thread_name
+from engine.titles import hand_title, matchup, thread_name
 
 DAY = date(2026, 12, 29)
 
@@ -16,6 +16,12 @@ def test_thread_name():
 def test_long_names_are_cut_but_the_date_stays(a, b):
     name = thread_name(a, b, DAY)
     assert len(name) == 100 and name.endswith(" - 2026-12-29") and " v " in name
+
+
+def test_a_matchup_fits_its_room():
+    assert matchup("UW  Momo", "GW Offense", 20) == "UW Momo v GW Offense"
+    assert matchup("UW Momo", "GW Offense", 19) == "UW Momo v GW Offen…"
+    assert len(matchup("x" * 60, "y" * 60, 57)) == 57
 
 
 def test_hand_titles():

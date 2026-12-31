@@ -8,7 +8,7 @@ from collections.abc import Iterable
 import discord
 
 from engine.deal import Board, Hand, HandCounts, Lands, in_order
-from engine.decklist import CardLine, card_lines
+from engine.decklist import CardLine, Decklist, card_lines, count
 from engine.setup import Check
 from engine.titles import hand_title
 from storage.store import Ballot, MulliganSet
@@ -30,6 +30,25 @@ def block(text: str, room: int = EMBED_TEXT_MAX) -> str:
     if len(text) > room:
         text = text[: room - 1] + "…"
     return f"```\n{text}\n```"
+
+
+def short_list(deck: Decklist, room: int) -> str:
+    """The decklist in two paragraphs, for a form. Says how many cards don't fit."""
+    parts = []
+    for title, cards in (("Main deck", deck.main), ("Sideboard", deck.sideboard)):
+        if not cards:
+            continue
+        text, left = f"**{title} ({count(cards)}):** ", count(cards)
+        for i, card in enumerate(cards):
+            # A non-breaking space keeps the number on the same line as its card.
+            piece = f"{' · ' if i else ''}{card.quantity}\u00a0{plain(card.name)}"
+            if len(text) + len(piece) > room // 2 - 40:  # leaves room for the line below
+                text = f"{text.rstrip()} …and {left} more, not shown"
+                break
+            text += piece
+            left -= card.quantity
+        parts.append(text)
+    return "\n\n".join(parts)
 
 
 def intro_embed(s: MulliganSet, counts: dict[Board, HandCounts]) -> discord.Embed:

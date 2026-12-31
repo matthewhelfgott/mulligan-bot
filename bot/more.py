@@ -22,6 +22,7 @@ from bot.ui import Form, Pressable, reply
 from engine.deal import Board, HandCounts, check_limits, deal
 from engine.decklist import MAX_LENGTH
 from engine.setup import Check, check_setup, describe_hours, read_counts
+from engine.titles import matchup
 from storage.store import MulliganSet
 
 _NONE = HandCounts(0)
@@ -82,6 +83,8 @@ class MoreForm(Form, title="Deal more hands"):
             self.add_item(item)
         self.swaps = None
         if ask_sideboarding:
+            # Five items is a form's limit, so the deck names go in the description (at most 100).
+            hint = ". Ins and outs, or the full postboard list."
             self.swaps = text_field(
                 "Sideboarding, for postboard hands",
                 s.board_text,
@@ -89,7 +92,7 @@ class MoreForm(Form, title="Deal more hands"):
                 max_length=MAX_LENGTH,
                 required=False,
                 placeholder="-1 Mockingbird\n+1 Practiced Offense",
-                description="Ins and outs, or the full postboard list.",
+                description=matchup(s.deck_name, s.opponent, 100 - len(hint)) + hint,
             )
             self.add_item(self.swaps)
 

@@ -79,6 +79,11 @@ main deck card has the word Momo. The panel lists every name it filled in. A nam
 cards or none is an error, and nothing is posted until it is fixed. If the decklist has no sideboard,
 cards coming in need their full names.
 
+The form shows both deck names in the box's help text, and the decklist in short below the box. The box
+comes first, because Discord only puts the cursor in it if nothing is above it. Where **Deal more hands**
+asks for sideboarding, it has no room for the list, which is in the thread already, so it shows only the
+names.
+
 ## 2. What gets posted
 
 1. Intro: matchup, who started it, when voting ends, and a reminder to put reasoning in
