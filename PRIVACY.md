@@ -28,8 +28,8 @@ advertising.
 
 ## Where it goes
 
-- **Discord:** the bot posts the decklist, hands, voters' names, results and who started the set there.
-  It may also send a direct message to that person if something goes wrong.
+- **Discord:** the bot posts the decklist, sideboarding, hands, voters' names, results and who started
+  the set there. It may also send a direct message to that person if something goes wrong.
 - **[Scryfall](https://scryfall.com):** the bot sends it whatever was typed as a card name, to find
   out which are lands. It sends nothing about you or your server.
 - **Backups:** encrypted copies are kept with a cloud storage provider.
@@ -46,16 +46,22 @@ advertising.
 - **A set:** use `/mulligan delete` in its thread. The person who started the set can do that, and so
   can anyone with the Manage Threads permission. It deletes the votes and the bot's messages too.
   The thread itself can stay, such as when people wrote in it, and its title may have the deck names.
+  If the bot has lost its permissions there, its messages stay until it gets them back or someone
+  deletes them by hand.
 - **A thread or channel:** deleting it on Discord also deletes the sets in it.
-- **A whole server:** removing the bot from it deletes all of its sets.
-- **Only your own votes, or anything else:** send an email to the address below.
+- **A whole server:** removing the bot from it deletes all of its sets, but not the bot's messages.
+  Delete the sets first if you want those gone too.
+- **Only your own votes, or anything else:** send an email to the address below. Your name can stay
+  in messages that the bot already posted. Ask a moderator of the server to delete those.
 
 If the bot is offline when a thread, channel or server goes away, those sets are deleted after the 45
 days instead.
 
 ## Contact
 
-For privacy questions, or to have data deleted, email <mulliganbot.discord@gmail.com>.
+For privacy questions, or to see, correct or delete your data, email <mulliganbot.discord@gmail.com>.
+Include your Discord user ID and the server's name or ID, so that the data can be found.
+You may be asked to show that the account is yours.
 For anything else, you can also open an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues),
 which is public.
 
