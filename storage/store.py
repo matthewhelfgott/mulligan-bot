@@ -468,26 +468,36 @@ class Store:
 
     def lands(self, keys: Iterable[str]) -> dict[str, bool | None]:
         """What is known about these cards. None: Scryfall doesn't know the name."""
-        return {key: land for key, (land, _) in self.card_rows(keys).items()}
+        return {key: row["land"] for key, row in self.card_rows(keys).items()}
 
-    def card_rows(self, keys: Iterable[str]) -> dict[str, tuple[bool | None, int]]:
+    def card_rows(self, keys: Iterable[str]) -> dict[str, dict]:
+        """By key: `land`, `land_back` (each True, False or None) and `checked_at`."""
         wanted = list(dict.fromkeys(keys))
         found = {}
         for i in range(0, len(wanted), 500):
             part = wanted[i : i + 500]
             marks = ", ".join("?" * len(part))
             for row in self.conn.execute(f"SELECT * FROM cards WHERE key IN ({marks})", part):
-                land = None if row["land"] is None else bool(row["land"])
-                found[row["key"]] = (land, row["checked_at"])
+                land, back = (None if row[c] is None else bool(row[c]) for c in _FACES)
+                found[row["key"]] = {
+                    "land": land,
+                    "land_back": back,
+                    "checked_at": row["checked_at"],
+                }
         return found
 
-    def save_cards(self, lands: dict[str, bool | None], now: int) -> None:
+    def save_cards(self, cards: dict[str, tuple[bool, bool] | None], now: int) -> None:
+        """Whether each card is a land, and whether its back is one. None: not found."""
         with transaction(self.conn):
             self.conn.executemany(
-                "INSERT INTO cards (key, land, checked_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE "
-                "SET land = excluded.land, checked_at = excluded.checked_at",
-                [(key, land, now) for key, land in lands.items()],
+                "INSERT INTO cards (key, land, land_back, checked_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT DO UPDATE SET land = excluded.land, land_back = excluded.land_back, "
+                "checked_at = excluded.checked_at",
+                [(key, *(faces or (None, None)), now) for key, faces in cards.items()],
             )
+
+
+_FACES = ("land", "land_back")
 
 
 def _hand(row: sqlite3.Row) -> Hand:

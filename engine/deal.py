@@ -12,6 +12,7 @@ from engine.decklist import HAND, CardLine, card_key, count
 
 MAX_PER_BATCH = 30
 MAX_PER_THREAD = 60
+MAX_DRAWS = 200  # for one hand. Only a deck with almost no lands, or almost all, gets there
 
 
 class Board(StrEnum):
@@ -85,12 +86,15 @@ def deal(
     seed: int,
     first: int = 1,
     turns: Turns = Turns.SPLIT,
+    lands: Lands | None = None,
 ) -> list[Hand]:
     """Deal `counts.total` hands, each from its own full shuffle.
 
     Sizes come in random order. Play and draw are split evenly, with an odd hand out going
     either way, unless `turns` asks for one of them.
-    The same deck, counts, board and seed always give the same hands.
+    Hands with no lands or all lands are dealt again: they are always mulligans, so there is
+    nothing to discuss. That needs `lands`, and a deck that has both.
+    The same deck, counts, board, seed and lands always give the same hands.
     """
     if count(deck) < HAND:
         raise ValueError(f"A deck needs at least {HAND} cards to deal a hand.")
@@ -103,8 +107,17 @@ def deal(
     rng.shuffle(plays)
     if turns is not Turns.SPLIT:
         plays = [turns is Turns.PLAY] * counts.total
+    lands = lands or {}
+
+    def draw() -> tuple[str, ...]:
+        for _ in range(MAX_DRAWS):
+            hand = tuple(rng.sample(cards, HAND))
+            if land_count(hand, lands) not in (0, HAND):
+                break
+        return hand
+
     return [
-        Hand(board, first + i, size, on_play, tuple(rng.sample(cards, HAND)))
+        Hand(board, first + i, size, on_play, draw())
         for i, (size, on_play) in enumerate(zip(sizes, plays, strict=True))
     ]
 

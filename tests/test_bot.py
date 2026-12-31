@@ -1420,16 +1420,49 @@ async def test_big_lists_are_asked_in_parts(bot, monkeypatch):
 def test_a_card_is_a_land_if_its_front_is():
     from bot.cards import match_up
 
-    asked = {"a": "A", "b": "B", "c": "C", "nope": "Nope"}
+    asked = {"a": "A", "b": "B", "c": "C", "d": "D", "nope": "Nope"}
     reply = {
         "not_found": [{"name": "Nope"}],
         "data": [
-            {"name": "A // A2", "type_line": "Sorcery // Land"},
-            {"name": "B", "type_line": "Land // Land"},
+            {"name": "A // A2", "type_line": "Sorcery // Land", "layout": "modal_dfc"},
+            {"name": "B", "type_line": "Land // Land", "layout": "modal_dfc"},
             {"name": "Printed Differently", "type_line": "Artifact Land"},
+            {"name": "D // D2", "type_line": "Enchantment // Land", "layout": "transform"},
         ],
     }
-    assert match_up(asked, reply) == {"a": False, "b": True, "c": True, "nope": None}
+    land, spell, either = (True, False), (False, False), (False, True)
+    assert match_up(asked, reply) == {"a": either, "b": land, "c": land, "d": spell, "nope": None}
+
+
+async def test_a_spell_with_a_land_on_its_back_keeps_a_hand_without_lands(bot):
+    async def scryfall(names):
+        reply = await bot.scryfall(names)
+        for card in reply["data"]:
+            if card["name"] == "Sink into Stupor":
+                card |= {"type_line": "Instant // Land", "layout": "modal_dfc"}
+        return reply
+
+    bot.cards._fetch = AsyncMock(side_effect=scryfall)
+    names = ["Sink into Stupor", "Opt"]
+    bot.store.conn.execute("INSERT INTO cards (key, land, checked_at) VALUES ('opt', 0, 1)")
+    bot.store.conn.execute(
+        "INSERT INTO cards (key, land, checked_at) VALUES ('sink into stupor', 0, 1)"
+    )
+    assert await bot.cards.learn(names)  # saved by an earlier version: asked about once more
+    assert await bot.cards.learn(names)
+    bot.cards._fetch.assert_called_once()
+    assert bot.cards.lands(names) == {"sink into stupor": False, "opt": False}
+    s = draft(bot, deck="4 Sink into Stupor\n4 Plains\n52 Opt", pre_total=30)
+    await bot.cards.learn(["Plains"])
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    _, confirm = await ask_more(bot, s.id, "pre", "30")
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [set(r.hand.cards) for r in bot.store.results(s.id)]
+    assert len(hands) == 60 and {"Opt"} not in hands
+    for some in (hands[:30], hands[30:]):  # from the panel, and from more hands
+        assert any("Sink into Stupor" in h and "Plains" not in h for h in some)
+    bot.closer.stop()
 
 
 async def test_arenas_own_names_are_found_but_typos_are_not_hidden(bot, monkeypatch):
@@ -1916,3 +1949,31 @@ async def test_the_panel_has_the_same_order_everywhere(bot):
     text, forum = ([a if a != "panel" else b for a, b in order(c)] for c in (CHANNEL, bot.forum.id))
     assert text == ["channel", "turns", "names", "create"]
     assert forum == ["channel", "place", "turns", "names", "create"]
+
+
+async def test_no_hand_is_all_lands_from_the_panel_or_from_more_hands(bot):
+    s = draft(bot, deck="4 Opt\n56 Plains\nSideboard\n4 Duress", pre_total=30)
+    await bot.cards.learn(["Opt", "Plains"])  # the panel does this when it is drawn
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    _, confirm = await ask_more(bot, s.id, "post", "30", swaps="-4 Opt\n+4 Duress")
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [r.hand for r in bot.store.results(s.id)]
+    assert len(hands) == 60 and not any(set(h.cards) == {"Plains"} for h in hands)
+    bot.closer.stop()
+
+
+async def test_more_preboard_hands_look_up_cards_that_could_not_be_before(bot):
+    s = draft(bot, deck="4 Opt\n56 Plains", pre_total=1)
+    bot.cards._fetch = AsyncMock(side_effect=aiohttp.ClientError)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, _ = await ask_more(bot, s.id, "pre", "30")
+    assert "couldn't reach Scryfall" in said(it)
+    bot.cards._fetch = AsyncMock(side_effect=bot.scryfall)
+    it, confirm = await ask_more(bot, s.id, "pre", "30")
+    assert "Scryfall" not in said(it)
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [r.hand for r in bot.store.results(s.id)][1:]
+    assert len(hands) == 30 and not any(set(h.cards) == {"Plains"} for h in hands)
+    bot.closer.stop()
