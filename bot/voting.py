@@ -21,6 +21,8 @@ _FOOTER_MAX = 2000  # of Discord's 2,048 characters
 _FIELD_MAX = 1000  # of Discord's 1,024 characters
 _PEEK_MAX = 1800  # for each choice: a pop-up's text can have 4,000 characters in all
 _EDIT_TIMEOUT_S = 20
+# Discord puts a notice above it that the form will be submitted to the bot.
+PEEK_NOTE = "This only shows the votes. There is nothing to submit."
 CHOICES = ((True, "Keep"), (False, "Mulligan"))
 _updates: WeakValueDictionary[int, _Updates] = WeakValueDictionary()  # by hand
 
@@ -108,7 +110,7 @@ class PeekButton(
         title = interaction.message.embeds[0].title if interaction.message.embeds else "This hand"
         ballots = store.ballots(s.id)
         votes = by_choice(ballots, voter_names(ballots))
-        parts = [f"**{title}**"]
+        parts = [PEEK_NOTE, f"**{title}**"]
         for keep, label in CHOICES:
             voters = votes[self.hand_id, keep]
             parts.append(f"**{label} ({len(voters)})**\n{_names(voters, _PEEK_MAX)}")

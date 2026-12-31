@@ -129,7 +129,8 @@ A hand looks like this:
 - **Peek**, on each hand, shows you privately who voted what on it, in a pop-up. A private reply would
   appear at the bottom of the thread, far from an early hand. Discord adds **Submit** and **Cancel** to
   every pop-up. Here both just close it, but Submit gives an error if the bot restarted in between or
-  the pop-up was open for over an hour.
+  the pop-up was open for over an hour. Discord also adds a notice that the form will be submitted to the
+  bot, so the text starts by saying that there is nothing to submit.
 - **Show everyone** puts those names on the hand itself, for the whole thread. It is for talking hands
   over, often hours after voting. While shown, new votes appear at once. **Hide votes** puts them
   away. Both work after voting ends too.

@@ -87,7 +87,10 @@ def peeked(it):
     assert len(form["title"]) <= 45
     (text,) = form["components"]
     assert text["type"] == discord.ComponentType.text_display.value
-    return text["content"]
+    assert len(text["content"]) <= 4000
+    note, votes = text["content"].split("\n\n", 1)
+    assert note == "This only shows the votes. There is nothing to submit."
+    return votes
 
 
 def fields(embed):
@@ -624,7 +627,7 @@ async def test_many_voters_with_long_names_fit_in_the_pop_up(bot):
     it.message.embeds[0].title = "x" * 256
     await PeekButton(hand).callback(it)
     text = peeked(it)
-    assert len(text) <= 4000 and "**Keep (200)**" in text and "**Mulligan (200)**" in text
+    assert "**Keep (200)**" in text and "**Mulligan (200)**" in text
     assert text.count("…") == 2
     assert "\\*" * 28 + "0000" in text  # names can't add formatting
 
