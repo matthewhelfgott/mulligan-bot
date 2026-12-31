@@ -150,6 +150,63 @@ class Store:
             )
         return done.rowcount
 
+    def delete_set(self, set_id: int) -> bool:
+        """Delete a set and all that belongs to it, and plan the removal of its messages. False if
+        it is gone already, or is being posted."""
+        with transaction(self.conn) as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO removals (message_id, guild_id, thread_id) "
+                "SELECT p.message_id, s.guild_id, s.thread_id FROM posts p "
+                "JOIN sets s ON s.id = p.set_id WHERE s.id = ? AND p.message_id IS NOT NULL "
+                "AND s.status IN ('paused', 'voting', 'closed')",
+                (set_id,),
+            )
+            done = conn.execute(
+                "DELETE FROM sets WHERE id = ? AND status IN ('paused', 'voting', 'closed')",
+                (set_id,),
+            )
+        return done.rowcount == 1
+
+    def forget_set(self, set_id: int) -> None:
+        """Delete a set whose thread is gone."""
+        with transaction(self.conn):
+            self.conn.execute("DELETE FROM sets WHERE id = ?", (set_id,))
+
+    def forget_thread(self, thread_id: int) -> int:
+        """Delete the sets of a thread that is gone. A draft can still go elsewhere."""
+        with transaction(self.conn):
+            done = self.conn.execute(
+                "DELETE FROM sets WHERE thread_id = ? AND status != 'draft'", (thread_id,)
+            )
+        return done.rowcount
+
+    def forget_channel(self, channel_id: int) -> int:
+        """Delete the sets of a channel or forum that is gone, and its threads with it."""
+        with transaction(self.conn):
+            done = self.conn.execute(
+                "DELETE FROM sets WHERE channel_id = ? AND status != 'draft'", (channel_id,)
+            )
+        return done.rowcount
+
+    def forget_guild(self, guild_id: int) -> int:
+        """Delete everything from one server."""
+        with transaction(self.conn) as conn:
+            conn.execute("DELETE FROM removals WHERE guild_id = ?", (guild_id,))
+            done = conn.execute("DELETE FROM sets WHERE guild_id = ?", (guild_id,))
+        return done.rowcount
+
+    def delete_old_sets(self, before: int) -> int:
+        """Delete sets whose voting ended before then. One that never got that far counts from when
+        its newest hands were dealt. `dead`: older versions kept sets whose thread was gone."""
+        with transaction(self.conn):
+            done = self.conn.execute(
+                "DELETE FROM sets WHERE status = 'dead' OR (status IN ('paused', 'closed') "
+                "AND COALESCE(closed_at, (SELECT MAX(b.created_at) FROM batches b "
+                "WHERE b.set_id = sets.id)) < ?)",
+                (before,),
+            )
+        return done.rowcount
+
     def with_status(self, status: str) -> list[int]:
         rows = self.conn.execute("SELECT id FROM sets WHERE status = ? ORDER BY id", (status,))
         return [row["id"] for row in rows]
@@ -161,18 +218,19 @@ class Store:
     def in_thread(self, thread_id: int) -> list[MulliganSet]:
         """The sets posted in a thread, newest first."""
         rows = self.conn.execute(
-            "SELECT * FROM sets WHERE thread_id = ? AND status NOT IN ('draft', 'dead') "
-            "ORDER BY id DESC",
+            "SELECT * FROM sets WHERE thread_id = ? AND status != 'draft' ORDER BY id DESC",
             (thread_id,),
         )
         return [MulliganSet(**dict(row)) for row in rows]
 
     def messages_in(self, thread_id: int) -> set[int]:
-        """Every saved message in a thread, whichever set it belongs to."""
+        """Every saved message in a thread, whichever set it belongs to, or belonged to if it is
+        still to be removed."""
         rows = self.conn.execute(
             "SELECT p.message_id FROM posts p JOIN sets s ON s.id = p.set_id "
-            "WHERE s.thread_id = ? AND p.message_id IS NOT NULL",
-            (thread_id,),
+            "WHERE s.thread_id = ? AND p.message_id IS NOT NULL "
+            "UNION SELECT message_id FROM removals WHERE thread_id = ?",
+            (thread_id, thread_id),
         )
         return {row["message_id"] for row in rows}
 
@@ -332,6 +390,26 @@ class Store:
         with transaction(self.conn):
             self.conn.execute("UPDATE posts SET message_id = ? WHERE id = ?", (message_id, post_id))
 
+    # -------------------------------------------------------------- removals
+
+    def guilds_to_clear(self) -> list[int]:
+        rows = self.conn.execute("SELECT DISTINCT guild_id FROM removals")
+        return [row["guild_id"] for row in rows]
+
+    def threads_to_clear(self) -> list[int]:
+        rows = self.conn.execute("SELECT DISTINCT thread_id FROM removals ORDER BY thread_id")
+        return [row["thread_id"] for row in rows]
+
+    def messages_to_remove(self, thread_id: int) -> list[int]:
+        rows = self.conn.execute(
+            "SELECT message_id FROM removals WHERE thread_id = ? ORDER BY message_id", (thread_id,)
+        )
+        return [row["message_id"] for row in rows]
+
+    def removed(self, message_id: int) -> None:
+        with transaction(self.conn):
+            self.conn.execute("DELETE FROM removals WHERE message_id = ?", (message_id,))
+
     # ----------------------------------------------------------------- votes
 
     def set_of_hand(self, hand_id: int) -> MulliganSet | None:
@@ -360,7 +438,7 @@ class Store:
 
     def votes_shown(self, hand_id: int) -> bool:
         row = self.conn.execute("SELECT shown FROM hands WHERE id = ?", (hand_id,)).fetchone()
-        return bool(row["shown"])
+        return bool(row and row["shown"])  # the set may just have been deleted
 
     def results(self, set_id: int) -> list[HandVotes]:
         rows = self.conn.execute(

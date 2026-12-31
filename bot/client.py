@@ -15,7 +15,8 @@ from bot.config import Config
 from bot.more import DealButton, open_more_form
 from bot.panel import DRAFT_LIFE_S, ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
 from bot.poster import Poster
-from bot.results import MAX_CHOICES, ThreadButton, choose_set_view
+from bot.remover import Remover
+from bot.results import MAX_CHOICES, ThreadButton, ask_to_delete, choose_set_view, may_manage
 from bot.resume import ResumeButton
 from bot.ui import reply, report
 from bot.voting import PeekButton, ShowVotesButton, VoteButton
@@ -47,7 +48,23 @@ async def more(interaction: discord.Interaction) -> None:
                 f" These are the {MAX_CHOICES} newest. For an older one, press **Deal more hands** "
                 "under its hands."
             )
-        await reply(interaction, text, view=choose_set_view(sets))
+        await reply(interaction, text, view=choose_set_view(sets, "more"))
+
+
+@mulligan.command(name="delete", description="Delete a set of hands, with its votes and messages")
+async def delete(interaction: discord.Interaction) -> None:
+    sets = interaction.client.store.in_thread(interaction.channel_id)
+    # With none of their own, asking about the newest says who can delete it.
+    sets = [s for s in sets if may_manage(interaction, s)] or sets[:1]
+    if not sets:
+        await reply(interaction, "Use this in the thread that has the hands.")
+    elif len(sets) == 1:
+        await ask_to_delete(interaction, sets[0])
+    else:
+        text = "Which set do you want to delete?"
+        if len(sets) > MAX_CHOICES:
+            text += f" These are the {MAX_CHOICES} newest."
+        await reply(interaction, text, view=choose_set_view(sets, "delete"))
 
 
 class MulliganBot(discord.Client):
@@ -66,6 +83,7 @@ class MulliganBot(discord.Client):
         self.cards = Cards(self.store)
         self.poster = Poster(self)
         self.closer = Closer(self)
+        self.remover = Remover(self)
         self.tree = app_commands.CommandTree(self)
         self.tree.on_error = self.on_command_error
 
@@ -88,6 +106,7 @@ class MulliganBot(discord.Client):
     async def setup_hook(self) -> None:
         self.register()
         self.store.delete_old_drafts(int(time.time()) - DRAFT_LIFE_S)
+        self.closer.delete_old()
         guild = None
         if self.config.dev_guild_id:
             guild = discord.Object(id=self.config.dev_guild_id)
@@ -105,6 +124,17 @@ class MulliganBot(discord.Client):
         log.info("Connected as %s", self.user)
         self.poster.start()
         self.closer.schedule()
+        self.remover.start()
+
+    async def on_raw_thread_delete(self, payload: discord.RawThreadDeleteEvent) -> None:
+        self.store.forget_thread(payload.thread_id)
+
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        self.store.forget_channel(channel.id)
+
+    async def on_guild_remove(self, guild: discord.Guild) -> None:
+        """Not called for a server that is only unavailable for a while."""
+        log.info("Removed from a server. Deleted its %d sets", self.store.forget_guild(guild.id))
 
     async def on_command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError
@@ -114,4 +144,5 @@ class MulliganBot(discord.Client):
     async def close(self) -> None:
         self.closer.stop()
         await self.poster.stop()
+        await self.remover.stop()
         await super().close()

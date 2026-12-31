@@ -22,6 +22,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA secure_delete=ON")  # overwrite what is deleted, so backups lack it too
     # FULL: a save is on disk before the bot posts about it, so a power cut cannot undo a
     # result already shown in Discord (measured under 5% slower on a Raspberry Pi 2).
     conn.execute("PRAGMA synchronous=FULL")

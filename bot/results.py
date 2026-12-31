@@ -182,6 +182,8 @@ class ThreadButton(
         "more": ("Deal more hands", discord.ButtonStyle.secondary),
         "end": ("End voting now", discord.ButtonStyle.secondary),
         "endnow": ("Yes, end voting", discord.ButtonStyle.danger),
+        "delete": ("Delete", discord.ButtonStyle.secondary),
+        "deletenow": ("Yes, delete it", discord.ButtonStyle.danger),
     }
 
     def __init__(self, action: str, set_id: int, ends: int | None = None) -> None:
@@ -207,12 +209,16 @@ class ThreadButton(
                 await reply(interaction, None, embed=page)
         elif self.action == "more":
             await open_more_form(interaction, s)
+        elif self.action == "delete":
+            await ask_to_delete(interaction, s)
+        elif self.action == "deletenow":
+            await self._delete(interaction, s)
         else:
             await self._end(interaction, s)
 
     async def _end(self, interaction: discord.Interaction, s: MulliganSet) -> None:
         bot = interaction.client
-        if s.owner_id != interaction.user.id and not interaction.permissions.manage_threads:
+        if not may_manage(interaction, s):
             await reply(
                 interaction,
                 "Only the person who started this set, or someone with Manage Threads, can end it.",
@@ -247,12 +253,66 @@ class ThreadButton(
                 content="Voting has ended. Posting the summary.", view=None
             )
 
+    async def _delete(self, interaction: discord.Interaction, s: MulliganSet) -> None:
+        bot = interaction.client
+        if not await _may_delete(interaction, s):
+            return
+        bot.store.delete_set(s.id)
+        bot.poster.forget(s.id)
+        try:
+            await interaction.response.edit_message(
+                content="The set is deleted. Removing its messages…", view=None
+            )
+        finally:
+            bot.remover.add(s.thread_id, interaction)
 
-def choose_set_view(sets: Sequence[MulliganSet]) -> discord.ui.View:
-    """A button for each of the newest sets in a thread, to deal it more hands."""
+
+def may_manage(interaction: discord.Interaction, s: MulliganSet) -> bool:
+    """Whether this person can end or delete a set."""
+    return s.owner_id == interaction.user.id or interaction.permissions.manage_threads
+
+
+async def _may_delete(interaction: discord.Interaction, s: MulliganSet) -> bool:
+    """Whether a set can be deleted now, by this person. Says why not."""
+    if not may_manage(interaction, s):
+        await reply(
+            interaction,
+            "Only the person who started this set, or someone with Manage Threads, can delete it.",
+        )
+    elif s.status in ("posting", "closing"):
+        await reply(interaction, "I'm still posting. Try again when that's done.")
+    elif (
+        getattr(interaction.channel, "locked", False)
+        and not interaction.app_permissions.manage_threads
+    ):
+        await reply(interaction, "I can't remove messages while this thread is locked.")
+    else:
+        return True
+    return False
+
+
+async def ask_to_delete(interaction: discord.Interaction, s: MulliganSet) -> None:
+    if await _may_delete(interaction, s):
+        view = discord.ui.View(timeout=None)
+        view.add_item(ThreadButton("deletenow", s.id))
+        made_by_me = getattr(interaction.channel, "owner_id", None) == interaction.client.user.id
+        too = ""
+        if made_by_me and interaction.app_permissions.manage_threads:
+            too = " If nothing else is in the thread, it is deleted too."
+        await reply(
+            interaction,
+            f"Delete **{plain(s.deck_name)} v {plain(s.opponent)}**? Its decklist, hands and votes "
+            f"are deleted, and my messages for it are removed from this thread.{too} "
+            "This can't be undone.",
+            view=view,
+        )
+
+
+def choose_set_view(sets: Sequence[MulliganSet], action: str) -> discord.ui.View:
+    """A button for each of the newest sets in a thread, to deal it more hands or delete it."""
     view = discord.ui.View(timeout=None)
     for s in sets[:MAX_CHOICES]:
-        button = ThreadButton("more", s.id)
+        button = ThreadButton(action, s.id)
         name = f"{s.deck_name} v {s.opponent}"
         day = f" ({datetime.fromtimestamp(s.created_at):%b %d, %H:%M})"
         room = 80 - len(day)  # Discord's limit for a button

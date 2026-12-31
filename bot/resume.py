@@ -30,9 +30,9 @@ class ResumeButton(
 
     async def pressed(self, interaction: discord.Interaction) -> None:
         s = interaction.client.store.get(self.set_id)
-        if s is None or not (
-            s.owner_id == interaction.user.id or may_add_hands(interaction, s.channel_id)
-        ):
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+        elif s.owner_id != interaction.user.id and not may_add_hands(interaction, s.channel_id):
             await reply(interaction, "You don't have permission to resume this.")
         elif interaction.client.poster.resume(self.set_id):
             await answer_then_post(interaction, self.set_id, "Resuming…")

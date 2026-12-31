@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -81,6 +82,14 @@ class Poster:
         """Show progress on this private message."""
         self.panels[set_id] = panel
 
+    def forget(self, set_id: int) -> None:
+        """Keep nothing in memory for a deleted set."""
+        self.panels.pop(set_id, None)
+        self._told.discard(set_id)
+        self._retries.pop(set_id, None)
+        if timer := self._timers.pop(set_id, None):
+            timer.cancel()
+
     def _unpaused(self, set_id: int) -> str:
         """The status a paused set goes back to."""
         return "closing" if self.bot.store.get(set_id).closed_at else "posting"
@@ -111,8 +120,11 @@ class Poster:
         try:
             await self._post(s)
         except discord.NotFound:
-            self.bot.store.change_status(set_id, s.status, "dead")
-            await self._tell(s, "The channel, thread or post was deleted, so I stopped posting.")
+            self.bot.store.forget_set(set_id)
+            await self._tell(
+                s, "The channel, thread or post was deleted, so I stopped and deleted this set."
+            )
+            self.forget(set_id)
         except discord.Forbidden:
             await self._pause(
                 set_id,
@@ -157,6 +169,8 @@ class Poster:
             store.sent(post.id, message_id)
         self._retries.pop(s.id, None)
         self._timers.pop(s.id, None)
+        if store.get(s.id) is None:
+            return  # the thread was deleted just now
         # The intro first: a crash before the status changes does all of this again.
         if s.status == "closing":
             await self._edit(thread, s, "intro", embed=self._intro(s))
@@ -263,7 +277,11 @@ class Poster:
         me = self.bot.user.id
         saved = self.bot.store.messages_in(thread.id)
         last = self.bot.store.last_message(s.id)
-        after = discord.Object(id=last) if last else None
+        # Never from before the set itself: those can be from a set that was deleted since. A
+        # minute, in case the clocks differ.
+        after = (
+            discord.Object(id=last) if last else datetime.fromtimestamp(s.created_at - 60, tz=UTC)
+        )
         return [
             message
             async for message in thread.history(limit=200, after=after, oldest_first=False)

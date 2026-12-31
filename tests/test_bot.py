@@ -5,7 +5,6 @@ import sqlite3
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from weakref import WeakValueDictionary
 
 import aiohttp
 import discord
@@ -46,13 +45,6 @@ from tests.fakes import (
     press,
     said,
 )
-
-
-@pytest.fixture
-def bot(tmp_path, monkeypatch):
-    # An edit that failed in an earlier test can keep its entry there for a while.
-    monkeypatch.setattr(voting_module, "_updates", WeakValueDictionary())
-    return FakeBot(tmp_path / "t.db")
 
 
 def draft(bot, deck=DECK, **values):
@@ -330,7 +322,7 @@ async def test_lost_permission_pauses_and_resume_goes_on(bot):
 
 async def test_a_deleted_thread_ends_the_set(bot):
     set_id, _ = await failing(bot, error(discord.NotFound, 404))
-    assert bot.store.get(set_id).status == "dead"
+    assert bot.store.get(set_id) is None
 
 
 async def test_network_problems_are_retried_for_as_long_as_it_takes(bot, monkeypatch):
@@ -1844,7 +1836,7 @@ async def test_more_asks_which_set_when_a_post_has_several(bot):
     it = press(bot, channel_id=post.id)
     await buttons[1].callback(it)
     assert it.response.send_modal.call_args.args[0].set_id == ids[0]
-    bot.store.update(ids[1], status="dead")
+    bot.store.forget_set(ids[1])
     it = press(bot, channel_id=post.id)
     await more(it)
     assert it.response.send_modal.call_args.args[0].set_id == ids[0]

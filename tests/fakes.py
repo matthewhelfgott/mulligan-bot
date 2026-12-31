@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,6 +12,7 @@ import discord
 from bot.cards import Cards
 from bot.closer import Closer
 from bot.poster import Poster
+from bot.remover import Remover
 from storage import db
 from storage.store import Store
 
@@ -35,18 +37,24 @@ class FakeThread:
         self.created_at = discord.utils.utcnow()
         self.messages: list = []
         self.first_id = 1000
+        self.parent = self.guild = None  # set where permissions matter
+        self.deleted = False
+        self.removed = 0  # so that a deleted message's ID isn't used again
         self.fail: dict[int, Exception] = {}  # by how many messages were sent before
         self.archived = self.locked = False
         self.last_message_id = None
         self.fail_edit: list[Exception] = []
+        self.fail_delete: list[Exception] = []
         self.lose_reply_at: int | None = None  # the message arrives but the bot crashes
 
     async def send(self, **kw):
         if exc := self.fail.pop(len(self.messages), None):
             raise exc
         message = SimpleNamespace(
-            id=self.first_id + len(self.messages),
+            id=self.first_id + self.removed + len(self.messages),
+            created_at=discord.utils.utcnow(),
             author=SimpleNamespace(id=BOT_ID),
+            is_system=lambda: False,
             embeds=[kw["embed"]],
             kw=kw,
             components=[SimpleNamespace(children=kw["view"].children)] if kw.get("view") else [],
@@ -59,7 +67,10 @@ class FakeThread:
         return message
 
     async def history(self, limit, after=None, oldest_first=None):
-        found = [m for m in self.messages if after is None or m.id > after.id]
+        if isinstance(after, datetime):
+            found = [m for m in self.messages if m.created_at > after]
+        else:
+            found = [m for m in self.messages if after is None or m.id > after.id]
         if oldest_first is None:  # as discord.py does
             oldest_first = after is not None
         for message in (found if oldest_first else found[::-1])[:limit]:
@@ -75,13 +86,39 @@ class FakeThread:
             message.embeds = [embed]
             message.kw |= kw
 
-        return SimpleNamespace(edit=edit)
+        async def delete():
+            if self.archived:
+                raise error(discord.HTTPException, 400)
+            if self.fail_delete:
+                raise self.fail_delete.pop()
+            if message_id not in [m.id for m in self.messages]:
+                raise error(discord.NotFound, 404)
+            self.messages = [m for m in self.messages if m.id != message_id]
+            self.removed += 1
+
+        return SimpleNamespace(edit=edit, delete=delete)
+
+    def permissions_for(self, who):
+        return self.parent.permissions_for(who)
+
+    async def delete(self):
+        self.deleted = True
+
+    async def edit(self, *, archived):
+        self.archived = archived
 
     def chat(self, n):
         for _ in range(n):
             who = SimpleNamespace(id=OWNER)
             self.messages.append(
-                SimpleNamespace(id=1000 + len(self.messages), author=who, embeds=[], kw={})
+                SimpleNamespace(
+                    id=1000 + self.removed + len(self.messages),
+                    author=who,
+                    is_system=lambda: False,
+                    embeds=[],
+                    kw={},
+                    created_at=discord.utils.utcnow(),
+                )
             )
 
     @property
@@ -166,6 +203,10 @@ class FakeBot:
         self.fetch_channel = AsyncMock(side_effect=error(discord.NotFound, 404))
         self.poster = Poster(self)
         self.closer = Closer(self)
+        self.remover = Remover(self)
+
+    def get_guild(self, guild_id):
+        return self.guild if guild_id == self.guild.id else None
 
     def get_top_channel(self, channel_id):
         return next((c for c in (self.channel, self.forum) if c.id == channel_id), None)
