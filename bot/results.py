@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 import discord
 
 from bot.more import open_more_form
 from bot.resume import offer_resume
-from bot.text import BOARDS, block, by_choice, plain, voter_names
+from bot.text import BOARDS, block, bottom_line, by_choice, cards_line, plain, voter_names
 from bot.ui import Pressable, reply
 from engine.deal import Board, Lands, land_count
+from engine.decklist import HAND
 from engine.tally import HandResult, Totals, summarize
 from engine.titles import MARKS
 from storage.store import Ballot, HandVotes, MulliganSet
@@ -110,7 +112,7 @@ def voter_embeds(
 ) -> list[discord.Embed]:
     """Every hand with who kept and who mulliganed, on as many pages as it takes."""
     names = by_choice(ballots, voter_names(ballots))
-    pages = [""]
+    texts = []
     for r in results:
         turn = "play" if r.hand.on_play else "draw"
         text = f"{MARKS[r.hand.size]} **{_link(s, r)}** · {r.hand.size} cards · on the {turn}\n"
@@ -119,12 +121,42 @@ def voter_embeds(
                 text += f"{label} ({len(voters)}): {' · '.join(map(plain, voters))}\n"
         if not r.votes.total:
             text += "No votes\n"
+        texts.append(text)
+    return _pages("Who voted what", texts)
+
+
+def bottomed_embeds(
+    results: Sequence[HandVotes], ballots: Sequence[Ballot], lands: Lands
+) -> list[discord.Embed]:
+    """What people bottom on each 6- and 5-card hand that someone keeps, without names, on as many
+    pages as it takes. None if nobody chose any cards.
+
+    The pages are counted when voting ends and made again when each is posted. So they may depend
+    only on the hands and votes: `lands` can change in between, but it only changes the order."""
+    if not any(b.bottom for b in ballots):
+        return []
+    texts = []
+    for r in results:
+        if r.hand.size == HAND or not r.votes.keep:
+            continue
+        lines = [f"**{_name(r)}** · {r.hand.size} cards", cards_line(r.hand.cards, lands)]
+        choices = Counter(b.bottom for b in ballots if b.hand_id == r.id and b.bottom)
+        # The most popular first, then by name.
+        for cards, n in sorted(choices.items(), key=lambda c: (-c[1], c[0])):
+            lines.append(f"{bottom_line(cards, lands)} ({n})")
+        texts.append("\n".join(lines) + "\n\n")
+    return _pages("Results: bottomed cards", texts)
+
+
+def _pages(title: str, texts: Iterable[str]) -> list[discord.Embed]:
+    """Texts on as many pages as it takes. One is only cut if it is too long for a page."""
+    pages = [""]
+    for text in texts:
         if len(text) > PAGE_MAX:
             text = text[: PAGE_MAX - 2] + "…\n"
         if len(pages[-1]) + len(text) > PAGE_MAX:
             pages.append("")
         pages[-1] += text
-    title = "Who voted what"
     return [
         discord.Embed(
             title=title if len(pages) == 1 else f"{title} ({i} of {len(pages)})", description=page

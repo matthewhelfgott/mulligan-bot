@@ -15,6 +15,7 @@ from storage.store import Ballot, MulliganSet
 
 COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
 EMBED_TEXT_MAX = 4096
+CARD_NAME_MAX = 100  # Discord's limit for a line to choose in a form. Real names are shorter
 BOARDS = {Board.PRE: "Preboard", Board.POST: "Postboard"}
 
 
@@ -99,6 +100,22 @@ def hand_embed(hand: Hand, opponent: str, lands: Lands) -> discord.Embed:
     )
 
 
+def cut_name(name: str) -> str:
+    return name if len(name) <= CARD_NAME_MAX else name[: CARD_NAME_MAX - 1].rstrip() + "…"
+
+
+def cards_line(cards: Iterable[str], lands: Lands) -> str:
+    """`Gleaming Bastion ×2 · Practiced Offense`. Not with commas: some names have those."""
+    copies = Counter(in_order(list(cards), lands))
+    return " · ".join(
+        plain(cut_name(name)) + (f" ×{n}" if n > 1 else "") for name, n in copies.items()
+    )
+
+
+def bottom_line(cards: Iterable[str], lands: Lands) -> str:
+    return f"⬇️ {cards_line(cards, lands)}"
+
+
 def voter_names(ballots: Iterable[Ballot]) -> dict[int, str]:
     """Everyone's latest name by user ID, with part of the ID if two people share a name."""
     latest = {b.user_id: b.name for b in sorted(ballots, key=lambda b: b.voted_at)}
@@ -109,11 +126,15 @@ def voter_names(ballots: Iterable[Ballot]) -> dict[int, str]:
     }
 
 
+def by_name(ballots: Iterable[Ballot], names: dict[int, str]) -> list[Ballot]:
+    return sorted(ballots, key=lambda b: (names[b.user_id].casefold(), b.user_id))
+
+
 def by_choice(
     ballots: Iterable[Ballot], names: dict[int, str]
 ) -> dict[tuple[int, bool], list[str]]:
     """Names in alphabetical order, by hand and by whether they kept."""
     found: dict[tuple[int, bool], list[str]] = defaultdict(list)
-    for b in sorted(ballots, key=lambda b: (names[b.user_id].casefold(), b.user_id)):
+    for b in by_name(ballots, names):
         found[b.hand_id, b.keep].append(names[b.user_id])
     return found

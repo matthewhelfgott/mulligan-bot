@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING
 
 from bot.panel import DRAFT_LIFE_S
+from bot.results import bottomed_embeds
 
 if TYPE_CHECKING:
     from bot.client import MulliganBot
@@ -56,7 +57,9 @@ class Closer:
 
     def end(self, set_id: int) -> bool:
         """End voting and queue the summary. False if the set isn't being voted on."""
-        if not self.bot.store.end_voting(set_id, int(time.time())):
+        store = self.bot.store
+        pages = len(bottomed_embeds(store.results(set_id), store.ballots(set_id), {}))
+        if not store.end_voting(set_id, int(time.time()), pages):
             return False
         self.bot.poster.add(set_id)
         return True

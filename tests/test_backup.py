@@ -21,7 +21,7 @@ def test_a_backup_has_everything_while_the_bot_is_running(tmp_path):
     assert [p.name for p in (tmp_path / "backups").iterdir()] == ["mulligan-20261230-050000.db"]
     copy = db.connect(saved)
     assert copy.execute("SELECT deck_name FROM sets").fetchone()[0] == "A"
-    assert db.current_version(copy) == 5
+    assert db.current_version(copy) == 6
     copy.close()
 
 

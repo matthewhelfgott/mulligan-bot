@@ -76,9 +76,14 @@ async def fill(form, it, **values):
 
 
 async def created(bot, **values):
+    """Three preboard hands, at 7, 7 and 6, and two postboard hands, at 7 and 5."""
     s = draft(bot, board_text=SWAPS, pre_total=3, pre_six=1, post_total=2, post_five=1, **values)
     it = press(bot)
     await button("create", s.id).callback(it)
+    # Dealt in random order.
+    bot.conn.execute("UPDATE hands SET size = 7")
+    bot.conn.execute("UPDATE hands SET size = 6 WHERE board = 'pre' AND number = 3")
+    bot.conn.execute("UPDATE hands SET size = 5 WHERE board = 'post' AND number = 2")
     return s.id, it
 
 
@@ -671,7 +676,9 @@ async def test_peeking_is_private_and_changes_nothing(bot):
     peek = message.view.children[2]
     assert peek.item.label == "Peek"
     it = await message.press(peek, 3)
-    assert peeked(it) == "**A hand**\n\n**Keep (1)**\nUser 1\n\n**Mulligan (1)**\nUser 2"
+    title, _, votes = peeked(it).split("\n", 2)
+    assert title == "**(Pre) Hand 01** · 7 cards"
+    assert votes == "\n**Keep (1)**\nUser 1\n\n**Mulligan (1)**\nUser 2"
     it.response.send_message.assert_not_called()  # it would be at the bottom of the thread
     it.edit_original_response.assert_not_called()
     assert not bot.store.votes_shown(hand) and not message.embed.fields
@@ -686,7 +693,7 @@ async def test_pressing_submit_only_closes_the_votes(bot):
     _, hand, thread = await voting(bot)
     it = press(bot, channel_id=thread)
     await PeekButton(hand).callback(it)
-    assert peeked(it) == "**A hand**\n\n**Keep (0)**\nNobody\n\n**Mulligan (0)**\nNobody"
+    assert peeked(it).endswith("\n\n**Keep (0)**\nNobody\n\n**Mulligan (0)**\nNobody")
     submit = press(bot, channel_id=thread)
     await it.response.send_modal.call_args.args[0].on_submit(submit)
     submit.response.defer.assert_called_once_with()
@@ -699,11 +706,10 @@ async def test_many_voters_with_long_names_fit_in_the_pop_up(bot):
     for user in range(400):
         bot.store.vote(hand, user, "*" * 28 + f"{user:04d}", user % 2 == 0, 1)
     it = press(bot, channel_id=thread)
-    it.message.embeds[0].title = "x" * 256
     await PeekButton(hand).callback(it)
     text = peeked(it)
     assert "**Keep (200)**" in text and "**Mulligan (200)**" in text
-    assert text.count("…") == 2
+    assert text.count("\n…and ") == 2
     assert "\\*" * 28 + "0000" in text  # names can't add formatting
 
 
@@ -785,8 +791,12 @@ async def test_a_vote_that_cannot_be_shown_is_still_saved_and_says_so(bot, broke
     assert not voting_module._updates
 
 
-def test_cut_names_do_not_end_in_a_stray_backslash():
-    assert voting_module._names(["***"], 4) == "\\*…"
+def test_a_list_that_is_too_long_stops_after_a_whole_person():
+    voters = ["Ann\n⬇️ Opt", "Bob\n⬇️ Opt", "Cy\n⬇️ Opt"]
+    whole = "\n".join(voters)
+    assert voting_module._fit(voters, len(whole)) == whole
+    assert voting_module._fit(voters, len(whole) - 1) == "Ann\n⬇️ Opt\n…and 2 more"
+    assert voting_module._fit([], 10) == "Nobody"
 
 
 def test_a_long_list_of_voters_fits():

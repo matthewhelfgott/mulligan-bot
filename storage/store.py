@@ -61,7 +61,8 @@ _EDITABLE = {f.name for f in fields(MulliganSet)} - {"id", "guild_id", "owner_id
 @dataclass(frozen=True)
 class Post:
     id: int
-    kind: str  # intro, pre_list, post_list, hand, closing, summary, pre_results or post_results
+    kind: str  # intro, pre_list, post_list, hand, closing, summary, pre_results, post_results
+    # or bottomed_1, bottomed_2 and so on
     hand_id: int | None
     hand: Hand | None
 
@@ -81,6 +82,7 @@ class Ballot:
     name: str
     keep: bool
     voted_at: int
+    bottom: tuple[str, ...] = ()  # the cards to bottom, sorted by name
 
 
 class Store:
@@ -368,8 +370,9 @@ class Store:
             ).lastrowid
             self._plan(set_id, "hand", hand_id)
 
-    def end_voting(self, set_id: int, now: int) -> bool:
-        """Stop the votes and plan the summary. False if the set isn't being voted on."""
+    def end_voting(self, set_id: int, now: int, bottomed_pages: int = 0) -> bool:
+        """Stop the votes and plan the summary, with this many messages about bottomed cards.
+        False if the set isn't being voted on."""
         with transaction(self.conn) as conn:
             done = conn.execute(
                 "UPDATE sets SET status = 'closing', closed_at = ? "
@@ -384,6 +387,8 @@ class Store:
             ).fetchall()
             for row in boards:
                 self._plan(set_id, f"{row['board']}_results")
+            for page in range(1, bottomed_pages + 1):
+                self._plan(set_id, f"bottomed_{page}")
         return True
 
     def next_end(self) -> int | None:
@@ -453,19 +458,37 @@ class Store:
         ).fetchone()
         return MulliganSet(**dict(row)) if row else None
 
-    def vote(self, hand_id: int, user_id: int, name: str, keep: bool, now: int) -> bool | None:
-        """Save a vote. Returns what this person's vote was before, or None if it is their first."""
+    def hand(self, hand_id: int) -> Hand | None:
+        row = self.conn.execute("SELECT * FROM hands WHERE id = ?", (hand_id,)).fetchone()
+        return _hand(row) if row else None
+
+    def ballot(self, hand_id: int, user_id: int) -> Ballot | None:
+        """This person's vote on a hand."""
+        row = self.conn.execute(
+            "SELECT * FROM votes WHERE hand_id = ? AND user_id = ?", (hand_id, user_id)
+        ).fetchone()
+        return _ballot(row) if row else None
+
+    def vote(
+        self,
+        hand_id: int,
+        user_id: int,
+        name: str,
+        keep: bool,
+        now: int,
+        bottom: Iterable[str] = (),
+    ) -> Ballot | None:
+        """Save a vote. Returns this person's vote before it, or None if it is their first."""
         with transaction(self.conn):
-            before = self.conn.execute(
-                "SELECT keep FROM votes WHERE hand_id = ? AND user_id = ?", (hand_id, user_id)
-            ).fetchone()
+            before = self.ballot(hand_id, user_id)
             self.conn.execute(
-                "INSERT INTO votes (hand_id, user_id, name, keep, voted_at) VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO votes (hand_id, user_id, name, keep, voted_at, bottom) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT DO UPDATE SET name = excluded.name, keep = excluded.keep, "
-                "voted_at = excluded.voted_at",
-                (hand_id, user_id, name, keep, now),
+                "voted_at = excluded.voted_at, bottom = excluded.bottom",
+                (hand_id, user_id, name, keep, now, json.dumps(sorted(bottom))),
             )
-        return bool(before["keep"]) if before else None
+        return before
 
     def show_votes(self, hand_id: int, shown: bool) -> None:
         with transaction(self.conn):
@@ -494,10 +517,7 @@ class Store:
             "SELECT v.* FROM votes v JOIN hands h ON h.id = v.hand_id WHERE h.set_id = ?",
             (set_id,),
         )
-        return [
-            Ballot(r["hand_id"], r["user_id"], r["name"], bool(r["keep"]), r["voted_at"])
-            for r in rows
-        ]
+        return [_ballot(r) for r in rows]
 
     # ----------------------------------------------------------------- cards
 
@@ -533,6 +553,17 @@ class Store:
 
 
 _FACES = ("land", "land_back")
+
+
+def _ballot(row: sqlite3.Row) -> Ballot:
+    return Ballot(
+        row["hand_id"],
+        row["user_id"],
+        row["name"],
+        bool(row["keep"]),
+        row["voted_at"],
+        tuple(json.loads(row["bottom"])),
+    )
 
 
 def _hand(row: sqlite3.Row) -> Hand:
