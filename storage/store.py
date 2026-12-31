@@ -86,7 +86,8 @@ class Ballot:
 class Store:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
-        self._uncleared = False  # whether deleted text may still be in the database's files
+        # Whether deleted text may still be in the database's files, such as after a crash.
+        self._uncleared = True
 
     @contextmanager
     def _deleting(self) -> Iterator[sqlite3.Connection]:

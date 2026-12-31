@@ -21,6 +21,7 @@ from bot.remover import Remover
 from bot.results import ThreadButton
 from bot.resume import ResumeButton
 from bot.voting import VoteButton
+from storage.store import Store
 from tests.fakes import CHANNEL, GUILD, error, press, said
 from tests.test_bot import created, draft, failing, two_sets, voting
 
@@ -100,7 +101,8 @@ async def test_deleted_text_leaves_the_database_files(bot, tmp_path):
     bot.closer.stop()
 
 
-async def test_deleting_works_while_the_database_is_being_read(bot, tmp_path):
+@pytest.mark.parametrize("crashed", [False, True])
+async def test_deleting_works_while_the_database_is_being_read(bot, tmp_path, crashed):
     set_id, _, _ = await voting(bot)
     bot.conn.execute("PRAGMA busy_timeout = 0")
     with closing(sqlite3.connect(tmp_path / "t.db")) as reader:
@@ -108,7 +110,9 @@ async def test_deleting_works_while_the_database_is_being_read(bot, tmp_path):
         reader.execute("SELECT * FROM sets").fetchall()
         assert bot.store.delete_set(set_id) and bot.store.get(set_id) is None
         assert in_files(tmp_path, "UW Momo")
-    bot.closer.delete_old()  # hourly
+    if crashed:
+        bot.store = Store(bot.conn)  # it doesn't remember that something is left
+    bot.closer.delete_old()  # hourly, and when the bot starts
     assert not in_files(tmp_path, "UW Momo")
     bot.closer.stop()
 
