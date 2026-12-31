@@ -126,8 +126,10 @@ A hand looks like this:
   one person only.
 - One vote each. Press the other button to change it. Only a change, or the same
   vote again, gets a private reply, so voting adds nothing to the thread while people talk there.
-- **Peek**, on each hand, shows you privately who voted what on it. The reply appears at the bottom of
-  the thread, because Discord can't show something on the hand to one person only.
+- **Peek**, on each hand, shows you privately who voted what on it, in a pop-up. A private reply would
+  appear at the bottom of the thread, far from an early hand. Discord adds **Submit** and **Cancel** to
+  every pop-up. Here both just close it, but Submit gives an error if the bot restarted in between or
+  the pop-up was open for over an hour.
 - **Show everyone** puts those names on the hand itself, for the whole thread. It is for talking hands
   over, often hours after voting. While shown, new votes appear at once. **Hide votes** puts them
   away. Both work after voting ends too.

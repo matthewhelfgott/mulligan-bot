@@ -12,14 +12,16 @@ import aiohttp
 import discord
 
 from bot.text import by_choice, plain, voter_names
-from bot.ui import Pressable, reply
+from bot.ui import Form, Pressable, reply
 from storage.store import Ballot, MulliganSet
 
 log = logging.getLogger(__name__)
 
 _FOOTER_MAX = 2000  # of Discord's 2,048 characters
 _FIELD_MAX = 1000  # of Discord's 1,024 characters
+_PEEK_MAX = 1800  # for each choice: a pop-up's text can have 4,000 characters in all
 _EDIT_TIMEOUT_S = 20
+CHOICES = ((True, "Keep"), (False, "Mulligan"))
 _updates: WeakValueDictionary[int, _Updates] = WeakValueDictionary()  # by hand
 
 
@@ -104,9 +106,24 @@ class PeekButton(
             await reply(interaction, "I don't have this hand any more.")
             return
         title = interaction.message.embeds[0].title if interaction.message.embeds else "This hand"
-        embed = discord.Embed(title=title)
-        _add_votes(embed, self.hand_id, store.ballots(s.id))
-        await reply(interaction, None, embed=embed)
+        ballots = store.ballots(s.id)
+        votes = by_choice(ballots, voter_names(ballots))
+        parts = [f"**{title}**"]
+        for keep, label in CHOICES:
+            voters = votes[self.hand_id, keep]
+            parts.append(f"**{label} ({len(voters)})**\n{_names(voters, _PEEK_MAX)}")
+        await interaction.response.send_modal(PeekPopUp("\n\n".join(parts)))
+
+
+class PeekPopUp(Form, title="Votes on this hand"):
+    """Only text. Discord adds Submit and Cancel to every pop-up, and here both just close it."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.add_item(discord.ui.TextDisplay(text))
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()  # nothing visible
 
 
 class ShowVotesButton(
@@ -200,14 +217,15 @@ def _with_votes(
 
 def _add_votes(embed: discord.Embed, hand_id: int, ballots: list[Ballot]) -> None:
     votes = by_choice(ballots, voter_names(ballots))
-    for keep, label in ((True, "Keep"), (False, "Mulligan")):
+    for keep, label in CHOICES:
         voters = votes[hand_id, keep]
-        embed.add_field(name=f"{label} ({len(voters)})", value=_field(voters))
+        embed.add_field(name=f"{label} ({len(voters)})", value=_names(voters, _FIELD_MAX))
 
 
-def _field(voters: list[str]) -> str:
+def _names(voters: list[str], room: int) -> str:
     text = "\n".join(plain(name) for name in voters) or "Nobody"
-    return text if len(text) <= _FIELD_MAX else text[: _FIELD_MAX - 1] + "…"
+    # Without a backslash whose character was cut off.
+    return text if len(text) <= room else text[: room - 1].rstrip("\\") + "…"
 
 
 def voted_line(names: list[str]) -> str:
