@@ -61,7 +61,9 @@ days instead.
 
 For privacy questions, or to see, correct or delete your data, email <mulliganbot.discord@gmail.com>.
 Include your Discord user ID and the server's name or ID, so that the data can be found.
-You may be asked to show that the account is yours.
+You may be asked to show that the account is yours. If you email, your address and message are only used
+to handle your request.
+
 For anything else, you can also open an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues),
 which is public.
 
