@@ -481,6 +481,23 @@ async def test_old_sets_are_deleted_and_their_messages_stay(bot):
     bot.closer.stop()
 
 
+@pytest.mark.parametrize("status", ["posting", "closing"])
+async def test_a_set_that_never_gets_posted_is_deleted_too(bot, status):
+    set_id, _, _ = await voting(bot)
+    old = NOW - KEEP_SETS_S - 60
+    ended = old + 3600 if status == "closing" else None
+    bot.store.update(set_id, status=status, closed_at=ended)
+    bot.conn.execute("UPDATE batches SET created_at = ?", (old + 3600,))
+    bot.closer.delete_old()
+    assert bot.store.get(set_id)
+    bot.store.update(set_id, closed_at=ended and old)
+    bot.conn.execute("UPDATE batches SET created_at = ?", (old,))
+    bot.closer.delete_old()
+    assert bot.store.get(set_id) is None
+    await bot.poster.post(set_id)  # a retry that was still planned does nothing
+    bot.closer.stop()
+
+
 async def test_unfinished_setups_are_deleted_after_a_day_by_the_timer(bot):
     old, recent = draft(bot).id, draft(bot).id
     created_at = "UPDATE sets SET created_at = ? WHERE id = ?"

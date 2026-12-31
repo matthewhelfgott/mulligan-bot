@@ -1,10 +1,10 @@
 # Terms of service
 
-Last changed: December 30, 2026
+Last changed: December 31, 2026
 
-These cover the mulligan-bot that Matthew Helfgott hosts on Discord. By using it, you agree to them.
-If someone else runs the copy you use, ask them for their terms. The code has its own
-[licence](LICENSE).
+These terms cover one bot: the copy of mulligan-bot that Matthew Helfgott runs on Discord. By using it,
+you agree to them. The code is public, with its own [licence](LICENSE), and anyone can run their own
+copy. These terms don't cover those copies: ask whoever runs them.
 
 - **Free, and provided as it is.** There is no promise that the bot is always online, free of mistakes,
   or that saved sets and votes are never lost. As far as the law allows, there is no liability for
@@ -19,5 +19,5 @@ If someone else runs the copy you use, ask them for their terms. The code has it
   which owns Magic: The Gathering.
 
 The bot and these terms can change, and the bot can be shut down. New terms will be on this page, with
-a new date. Questions can go in an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues),
-which is public.
+a new date. For questions, email <mulliganbot.discord@gmail.com>,
+or open an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues), which is public.

@@ -1,9 +1,10 @@
 # Privacy policy
 
-Last changed: December 30, 2026
+Last changed: December 31, 2026
 
-This covers the mulligan-bot that Matthew Helfgott hosts on Discord. The code is free for anyone to
-run. If someone else runs the copy you use, ask them what they do with your data.
+This policy covers one bot: the copy of mulligan-bot that Matthew Helfgott runs on Discord. The code is
+public, and anyone can run their own copy. This policy doesn't cover those copies: ask whoever runs
+them what they do with your data.
 
 ## What is stored
 
@@ -13,8 +14,8 @@ run. If someone else runs the copy you use, ask them what they do with your data
   that server.
 - **Who started a set or added hands:** their Discord user ID.
 - **Where it was posted:** the IDs of the server, channel, thread and the bot's messages.
-- **Card names** it has looked up, and whether each is a land. These are kept, but aren't linked to a
-  person, set or server.
+- **Card names** it has looked up, including anything else typed as a card, and whether each is a land.
+  These stay after a set is deleted, but aren't linked to a person, set or server.
 
 The bot doesn't store what people write in the channels. It also keeps technical logs of errors, which
 can include some of the details above. Older logs are replaced over time.
@@ -27,10 +28,10 @@ advertising.
 
 ## Where it goes
 
-- **Discord:** the bot posts hands, names and results there. It may also send a direct message to the
-  person who started a set if something goes wrong.
-- **[Scryfall](https://scryfall.com):** the bot sends it card names, to find out which are lands. It
-  sends nothing about you or your server.
+- **Discord:** the bot posts the decklist, hands, voters' names, results and who started the set there.
+  It may also send a direct message to that person if something goes wrong.
+- **[Scryfall](https://scryfall.com):** the bot sends it whatever was typed as a card name, to find
+  out which are lands. It sends nothing about you or your server.
 - **Backups:** encrypted copies are kept with a cloud storage provider.
 
 ## How long it is kept
@@ -44,16 +45,18 @@ advertising.
 
 - **A set:** use `/mulligan delete` in its thread. The person who started the set can do that, and so
   can anyone with the Manage Threads permission. It deletes the votes and the bot's messages too.
+  The thread itself can stay, such as when people wrote in it, and its title may have the deck names.
 - **A thread or channel:** deleting it on Discord also deletes the sets in it.
 - **A whole server:** removing the bot from it deletes all of its sets.
-- **Only your own votes, or anything else:** get in touch.
+- **Only your own votes, or anything else:** send an email to the address below.
 
 If the bot is offline when a thread, channel or server goes away, those sets are deleted after the 45
 days instead.
 
 ## Contact
 
-Open an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues). Issues are public, so
-only say what you need, and leave out anything private.
+For privacy questions, or to have data deleted, email <mulliganbot.discord@gmail.com>.
+For anything else, you can also open an [issue on GitHub](https://github.com/matthewhelfgott/mulligan-bot/issues),
+which is public.
 
 If this policy changes, the new version will be on this page, with a new date.

@@ -37,7 +37,7 @@ a little longer: the newest 14 nightly copies, and up to 30 days off-site if you
 any time that your cloud storage keeps deleted files in its trash.
 
 Card names are sent to [Scryfall](https://scryfall.com) to find out which are lands. Nothing else
-leaves the bot except what it posts on Discord.
+leaves the bot except what it posts on Discord, and off-site backups if you turn them on.
 
 ## On a Raspberry Pi (optional)
 
