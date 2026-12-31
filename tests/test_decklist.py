@@ -266,3 +266,28 @@ def test_only_the_first_archidekt_category_counts():
 
 def test_a_paste_at_the_forms_limit_warns():
     assert "may be missing" in read_decklist("60 Plains\n" + "x" * 3985).warnings()[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "problems"),
+    [
+        ("250 Plains\nSideboard\n100 Opt", []),
+        ("249 Plains\n2 Opt", ["The main deck has 251 cards. The limit is 250."]),
+        ("251 Plains", ["The main deck has 251 cards. The limit is 250."]),
+        ("60 Opt\n300 Plains", ["The main deck has 360 cards. The limit is 250."]),
+        ("60 Opt\n999 Plains", ["The main deck has 1059 cards. The limit is 250."]),
+        ("60 Plains\nSideboard\n101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
+        ("60 Plains\nSB: 101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
+        ("60 Plains\n\n150 Opt", ["The sideboard has 150 cards. The limit is 100."]),
+        ("\n\n".join(["1 Opt"] * 200), []),  # blank lines don't count
+        ("\n".join(["1 Opt"] * 201), ["The decklist has 201 lines. The limit is 200."]),
+        ("60 Plains\n" + "huh\n" * 200, ["The decklist has 201 lines. The limit is 200."]),
+    ],
+)
+def test_limits(text, problems):
+    deck = read_decklist(text)
+    assert deck.over_limits() == problems and deck.too_big == bool(problems)
+
+
+def test_a_size_over_the_limit_is_not_also_a_warning():
+    assert read_decklist("200 Plains\n200 Opt\nSideboard\n200 Shock").warnings() == []

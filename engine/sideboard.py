@@ -59,6 +59,10 @@ def read_postboard(deck: Decklist, text: str) -> Postboard:
         return _apply(deck, *swaps)
     full = read_decklist(text)
     post = Postboard(warnings=full.warnings())
+    if full.too_big:
+        post.main = full.main
+        post.problems += full.over_limits("postboard list", "postboard list")
+        return post
     if not full.can_deal:
         post.main = full.main
         post.problems.append(

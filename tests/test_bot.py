@@ -1977,3 +1977,48 @@ async def test_more_preboard_hands_look_up_cards_that_could_not_be_before(bot):
     hands = [r.hand for r in bot.store.results(s.id)][1:]
     assert len(hands) == 30 and not any(set(h.cards) == {"Plains"} for h in hands)
     bot.closer.stop()
+
+
+async def test_a_list_over_the_limits_is_not_looked_up_or_posted(bot):
+    big = "\n".join(f"2 Card {i}" for i in range(130))
+    it = press(bot)
+    await fill(NewSetForm(), it, deck="A", opponent="B", cards=big)
+    shown = it.edit_original_response.call_args.kwargs
+    assert "260 cards. The limit is 250" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert create_disabled(shown["view"])
+    bot.cards._fetch.assert_not_called()
+    await button("create", 1).callback(press(bot))
+    assert bot.store.get(1).status == "draft"
+    await fill(form_for("board", bot.store.get(1)), press(bot), cards="-1 Card 1\n+1 Opt")
+    bot.cards._fetch.assert_not_called()
+
+    it = press(bot)
+    await fill(form_for("board", bot.store.get(1)), press(bot), cards="")
+    await fill(form_for("deck", bot.store.get(1)), it, cards=DECK)
+    assert not create_disabled(it.edit_original_response.call_args.kwargs["view"])
+    bot.cards._fetch.reset_mock()
+    it = press(bot)
+    await fill(form_for("board", bot.store.get(1)), it, cards=big)
+    shown = it.edit_original_response.call_args.kwargs
+    assert "postboard list has 260 cards" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert create_disabled(shown["view"])
+    bot.cards._fetch.assert_not_called()
+
+    # Without a sideboard any card may come in, so ins alone could be a very long list.
+    s = draft(bot, deck="60 Plains", board_text="\n".join(f"+1 Card {i}" for i in range(300)))
+    await panel.refresh(press(bot), s.id)
+    assert bot.store.card_rows(["card 1"]) == {}
+
+
+async def test_more_hands_refuse_a_postboard_list_over_the_limits(bot):
+    s = draft(bot, deck="60 Plains", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    bot.cards._fetch.reset_mock()
+    big = "\n".join(f"2 Card {i}" for i in range(130))
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps=big)
+    assert "Nothing was added" in said(it) and "The limit is 250" in said(it)
+    assert confirm is None and bot.store.get(s.id).board_text == ""
+    await ask_more(bot, s.id, "post", "1", swaps="\n".join(f"+1 Card {i}" for i in range(300)))
+    bot.cards._fetch.assert_not_called()
+    bot.closer.stop()

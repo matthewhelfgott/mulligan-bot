@@ -114,7 +114,10 @@ class MoreForm(Form, title="Deal more hands"):
         check = _lists(s, typed)
         if deck := check.deck if board is Board.PRE else check.postboard:
             await interaction.response.defer(ephemeral=True, thinking=True)
-            looked_up = await interaction.client.cards.learn(c.name for c in deck.main)
+            # As in the panel, a list that can't be used isn't looked up.
+            skip = check.deck.too_big if board is Board.PRE else not check.postboard.ok
+            names = [] if skip else [c.name for c in deck.main]
+            looked_up = await interaction.client.cards.learn(names)
             s = store.get(s.id)  # it may have changed meanwhile
             if s is None:
                 await reply(interaction, "I don't have this set any more.")
