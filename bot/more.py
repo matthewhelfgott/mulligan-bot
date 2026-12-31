@@ -111,9 +111,10 @@ class MoreForm(Form, title="Deal more hands"):
             return
         typed = self.swaps.component.value if self.swaps else s.board_text
         looked_up = True
-        if board is Board.POST and (post := _lists(s, typed).postboard):
+        check = _lists(s, typed)
+        if deck := check.deck if board is Board.PRE else check.postboard:
             await interaction.response.defer(ephemeral=True, thinking=True)
-            looked_up = await interaction.client.cards.learn(c.name for c in post.main)
+            looked_up = await interaction.client.cards.learn(c.name for c in deck.main)
             s = store.get(s.id)  # it may have changed meanwhile
             if s is None:
                 await reply(interaction, "I don't have this set any more.")
@@ -143,14 +144,14 @@ class MoreForm(Form, title="Deal more hands"):
                 # Once postboard hands are posted, a misspelled name can't be changed.
                 if board not in counts and (warning := unknown_cards(interaction.client, names)):
                     warnings.insert(0, warning)
-                if not looked_up:
-                    warnings.append(NOT_LOOKED_UP)
                 swaps = swap_lines(check.postboard.outs, check.postboard.ins)
                 changes = "\n" + block(swaps, 900) if swaps else ""
                 if check.postboard.filled_in:
                     changes += f"\nNames I filled in:\n{filled_in_text(check.postboard, 400)}\n"
             if not problems and text != s.board_text:
                 store.update(s.id, board_text=text)
+        if not looked_up:
+            warnings.append(NOT_LOOKED_UP)
         if problems:
             notes = "\n".join(f"- {plain(p)}" for p in problems)
             await reply(interaction, f"Nothing was added.\n{notes}"[:1900])
@@ -246,7 +247,13 @@ class DealButton(
         before = bot.store.hand_counts(s.id).get(self.board, _NONE).total
         seed = secrets.randbits(63)
         hands = deal(
-            deck, self.new, board=self.board, seed=seed, first=before + 1, turns=s.turn_choice
+            deck,
+            self.new,
+            board=self.board,
+            seed=seed,
+            first=before + 1,
+            turns=s.turn_choice,
+            lands=bot.cards.lands(c.name for c in deck),
         )
         added = bot.store.add_hands(
             s.id,

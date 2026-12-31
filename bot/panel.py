@@ -145,7 +145,7 @@ def unknown_cards(bot: MulliganBot, names: Iterable[str]) -> str | None:
 
 NOT_LOOKED_UP = (
     "I couldn't reach Scryfall, so I don't know which cards are lands. Hands may not list lands "
-    "first."
+    "first, and some may have no lands or all lands."
 )
 
 
@@ -473,7 +473,8 @@ async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
         decks[Board.POST] = (check.postboard.main, s.post)
     for board, (deck, counts) in decks.items():
         seed = secrets.randbits(63)
-        hands = deal(deck, counts, board=board, seed=seed, turns=s.turn_choice)
+        lands = interaction.client.cards.lands(c.name for c in deck)
+        hands = deal(deck, counts, board=board, seed=seed, turns=s.turn_choice, lands=lands)
         batches.append((board, seed, hands))
     store = interaction.client.store
     store.edit_draft(s.id, thread_name=name_for(s))

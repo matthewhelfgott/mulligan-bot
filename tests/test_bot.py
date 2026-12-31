@@ -1916,3 +1916,31 @@ async def test_the_panel_has_the_same_order_everywhere(bot):
     text, forum = ([a if a != "panel" else b for a, b in order(c)] for c in (CHANNEL, bot.forum.id))
     assert text == ["channel", "turns", "names", "create"]
     assert forum == ["channel", "place", "turns", "names", "create"]
+
+
+async def test_no_hand_is_all_lands_from_the_panel_or_from_more_hands(bot):
+    s = draft(bot, deck="4 Opt\n56 Plains\nSideboard\n4 Duress", pre_total=30)
+    await bot.cards.learn(["Opt", "Plains"])  # the panel does this when it is drawn
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    _, confirm = await ask_more(bot, s.id, "post", "30", swaps="-4 Opt\n+4 Duress")
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [r.hand for r in bot.store.results(s.id)]
+    assert len(hands) == 60 and not any(set(h.cards) == {"Plains"} for h in hands)
+    bot.closer.stop()
+
+
+async def test_more_preboard_hands_look_up_cards_that_could_not_be_before(bot):
+    s = draft(bot, deck="4 Opt\n56 Plains", pre_total=1)
+    bot.cards._fetch = AsyncMock(side_effect=aiohttp.ClientError)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, _ = await ask_more(bot, s.id, "pre", "30")
+    assert "couldn't reach Scryfall" in said(it)
+    bot.cards._fetch = AsyncMock(side_effect=bot.scryfall)
+    it, confirm = await ask_more(bot, s.id, "pre", "30")
+    assert "Scryfall" not in said(it)
+    await confirm.callback(press(bot, channel_id=bot.store.get(s.id).thread_id))
+    hands = [r.hand for r in bot.store.results(s.id)][1:]
+    assert len(hands) == 30 and not any(set(h.cards) == {"Plains"} for h in hands)
+    bot.closer.stop()
