@@ -301,11 +301,16 @@ async def ask_to_delete(interaction: discord.Interaction, s: MulliganSet) -> Non
             too = " If nothing else is in the thread, it is deleted too."
         await reply(
             interaction,
-            f"Delete **{plain(s.deck_name)} v {plain(s.opponent)}**? Its decklist, hands and votes "
-            f"are deleted, and my messages for it are removed from this thread.{too} "
-            "This can't be undone.",
+            f"Delete **{plain(s.deck_name)} v {plain(s.opponent)}** ({_started(s)})? Its decklist, "
+            "hands and votes are deleted, and my messages for it are removed from this thread."
+            f"{too} This can't be undone.",
             view=view,
         )
+
+
+def _started(s: MulliganSet) -> str:
+    """Tells apart sets with the same names."""
+    return f"{datetime.fromtimestamp(s.created_at):%b %d, %H:%M}"
 
 
 def choose_set_view(sets: Sequence[MulliganSet], action: str) -> discord.ui.View:
@@ -314,7 +319,7 @@ def choose_set_view(sets: Sequence[MulliganSet], action: str) -> discord.ui.View
     for s in sets[:MAX_CHOICES]:
         button = ThreadButton(action, s.id)
         name = f"{s.deck_name} v {s.opponent}"
-        day = f" ({datetime.fromtimestamp(s.created_at):%b %d, %H:%M})"
+        day = f" ({_started(s)})"
         room = 80 - len(day)  # Discord's limit for a button
         button.item.label = (name if len(name) <= room else name[: room - 1] + "…") + day
         view.add_item(button)
