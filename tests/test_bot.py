@@ -81,6 +81,18 @@ async def created(bot, **values):
     return s.id, it
 
 
+def peeked(it):
+    """The text of the pop-up, which has nothing else in it."""
+    form = it.response.send_modal.call_args.args[0].to_dict()
+    assert len(form["title"]) <= 45
+    (text,) = form["components"]
+    assert text["type"] == discord.ComponentType.text_display.value
+    assert len(text["content"]) <= 4000
+    note, votes = text["content"].split("\n\n", 1)
+    assert note == "This only shows the votes. There is nothing to submit."
+    return votes
+
+
 def fields(embed):
     return {f.name: f.value for f in embed.fields}
 
@@ -584,10 +596,8 @@ async def test_peeking_is_private_and_changes_nothing(bot):
     peek = message.view.children[2]
     assert peek.item.label == "Peek"
     it = await message.press(peek, 3)
-    said(it)
-    sent = it.response.send_message.call_args.kwargs
-    assert sent["ephemeral"] is True and sent["embed"].title == "A hand"
-    assert fields(sent["embed"]) == {"Keep (1)": "User 1", "Mulligan (1)": "User 2"}
+    assert peeked(it) == "**A hand**\n\n**Keep (1)**\nUser 1\n\n**Mulligan (1)**\nUser 2"
+    it.response.send_message.assert_not_called()  # it would be at the bottom of the thread
     it.edit_original_response.assert_not_called()
     assert not bot.store.votes_shown(hand) and not message.embed.fields
     await message.press(message.toggle, 3)  # once everyone sees them, there is nothing to peek at
@@ -595,6 +605,31 @@ async def test_peeking_is_private_and_changes_nothing(bot):
     it = press(bot, channel_id=thread + 1)
     await PeekButton(hand).callback(it)
     assert "don't have this hand" in said(it)
+
+
+async def test_pressing_submit_only_closes_the_votes(bot):
+    _, hand, thread = await voting(bot)
+    it = press(bot, channel_id=thread)
+    await PeekButton(hand).callback(it)
+    assert peeked(it) == "**A hand**\n\n**Keep (0)**\nNobody\n\n**Mulligan (0)**\nNobody"
+    submit = press(bot, channel_id=thread)
+    await it.response.send_modal.call_args.args[0].on_submit(submit)
+    submit.response.defer.assert_called_once_with()
+    submit.response.send_message.assert_not_called()
+    submit.followup.send.assert_not_called()
+
+
+async def test_many_voters_with_long_names_fit_in_the_pop_up(bot):
+    _, hand, thread = await voting(bot)
+    for user in range(400):
+        bot.store.vote(hand, user, "*" * 28 + f"{user:04d}", user % 2 == 0, 1)
+    it = press(bot, channel_id=thread)
+    it.message.embeds[0].title = "x" * 256
+    await PeekButton(hand).callback(it)
+    text = peeked(it)
+    assert "**Keep (200)**" in text and "**Mulligan (200)**" in text
+    assert text.count("…") == 2
+    assert "\\*" * 28 + "0000" in text  # names can't add formatting
 
 
 async def test_a_hand_posted_before_the_button_existed_gets_it(bot):
@@ -673,6 +708,10 @@ async def test_a_vote_that_cannot_be_shown_is_still_saved_and_says_so(bot, broke
     del it  # the fake error in here holds on to everything it passed through
     gc.collect()
     assert not voting_module._updates
+
+
+def test_cut_names_do_not_end_in_a_stray_backslash():
+    assert voting_module._names(["***"], 4) == "\\*…"
 
 
 def test_a_long_list_of_voters_fits():
