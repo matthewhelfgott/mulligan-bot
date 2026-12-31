@@ -150,7 +150,7 @@ many, how many at 6 and at 5. It shows the counts to confirm, then posts to the 
 
 If postboard is chosen and the set has no sideboarding yet, an **Add sideboarding** button comes first,
 because Discord can't open one form from another. Until postboard hands are posted, **Change
-sideboarding** corrects it, and the numbers don't have to be entered again.
+sideboarding** corrects it.
 
 - Uses the lists already saved.
 - Numbering continues: after (Post) Hand 16 comes (Post) Hand 17.

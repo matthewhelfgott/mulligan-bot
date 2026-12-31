@@ -25,8 +25,8 @@ from engine.setup import Check, check_setup, describe_hours, read_counts
 from storage.store import MulliganSet
 
 _NONE = HandCounts(0)
-# Sideboarding with a mistake, by user, with its set: the form to correct it starts with this.
-_mistakes: dict[int, tuple[int, str]] = {}
+# Sideboarding that was sent but not accepted yet, by user, with its set. The form starts with it.
+_typed: dict[int, tuple[int, str]] = {}
 
 
 def _lists(s: MulliganSet, board_text: str | None = None) -> Check:
@@ -98,7 +98,6 @@ class MoreForm(Form, title="Deal more hands"):
         except ValueError as exc:
             await reply(interaction, str(exc))
             return
-        _mistakes.pop(interaction.user.id, None)
         if board is Board.PRE or s.board_text.strip():
             await offer(interaction, s, board, new)
             return
@@ -143,7 +142,8 @@ async def offer(
     problems = [p] if (p := check_limits(new.total, already)) else []
     warnings: list[str] = []
     changes = ""
-    view = discord.ui.View(timeout=None)
+    mistakes: list[str] = []
+    change = None
     if board is Board.POST:
         settled = board in counts  # once postboard hands are posted, their list stays as it is
         text = s.board_text if typed is None or settled else typed
@@ -164,32 +164,30 @@ async def offer(
             if check.postboard.filled_in:
                 changes += f"\nNames I filled in:\n{filled_in_text(check.postboard, 400)}\n"
         problems += mistakes
-        if mistakes:
-            _mistakes[interaction.user.id] = s.id, text
-        else:
-            _mistakes.pop(interaction.user.id, None)
-            if not problems and text != s.board_text:
+        if not settled:
+            change = SideboardingButton(s.id, new, "Change sideboarding")
+        if not problems:
+            _typed.pop(interaction.user.id, None)
+            if text != s.board_text:
                 store.update(s.id, board_text=text)
-        if not settled and (mistakes or not problems):
-            has_any = text.strip() or s.board_text.strip()
-            label = "Change sideboarding" if has_any else "Add sideboarding"
-            view.add_item(SideboardingButton(s.id, new, label))
     else:
         text = s.board_text
     if not looked_up:
         warnings.append(NOT_LOOKED_UP)
     if problems:
         notes = "\n".join(f"- {plain(p)}" for p in problems)
-        more = {"view": view} if view.children else {}
-        await reply(interaction, f"Nothing was added.\n{notes}"[:1900], **more)
+        view = discord.ui.View(timeout=None)
+        if mistakes and change:
+            view.add_item(change)
+        await reply(interaction, f"Nothing was added.\n{notes}"[:1900], view=view)
         return
     ended = s.status == "closed"
     if ended:
         warnings.insert(0, "Voting has ended. This opens it again, on the earlier hands too.")
-    buttons = [DealButton(s.id, board, new, already, fingerprint(text), ended), *view.children]
-    view.clear_items()
-    for button in buttons:  # the one to confirm comes first
-        view.add_item(button)
+    view = discord.ui.View(timeout=None)
+    view.add_item(DealButton(s.id, board, new, already, fingerprint(text), ended))
+    if change:
+        view.add_item(change)
     notes = "".join(f"\n- ⚠️ {plain(w)}" for w in warnings)
     await reply(
         interaction,
@@ -207,11 +205,16 @@ class MoreSideboardingForm(SideboardingForm):
         self.new = new
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        typed = self.cards.component.value
+        if typed.strip():
+            _typed[interaction.user.id] = self.set_id, typed
+        else:
+            _typed.pop(interaction.user.id, None)
         s = interaction.client.store.get(self.set_id)
         if s is None:
             await reply(interaction, "I don't have this set any more.")
         elif await _may_add(interaction, s):
-            await offer(interaction, s, Board.POST, self.new, self.cards.component.value)
+            await offer(interaction, s, Board.POST, self.new, typed)
 
 
 class SideboardingButton(
@@ -250,7 +253,7 @@ class SideboardingButton(
                 "Deal more hands to add others.",
             )
             return
-        set_id, typed = _mistakes.get(interaction.user.id, (None, ""))
+        set_id, typed = _typed.get(interaction.user.id, (None, ""))
         form = MoreSideboardingForm(s, self.new, typed if set_id == s.id else "")
         await interaction.response.send_modal(form)
 
