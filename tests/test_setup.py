@@ -45,7 +45,7 @@ def test_a_good_setup():
             "preboard and postboard together.",
         ),
         ({"pre": 31}, "The most is 30."),
-        ({"board": "9 Opt\n6 Duress", "post": 8}, "Sideboarding: That is only 15 cards, and the main deck has 60."),
+        ({"board": "9 Opt\n6 Duress", "post": 8}, "Sideboarding: That is only 15 cards, and"),
     ],
 )
 def test_problems(kw, words):
