@@ -460,10 +460,13 @@ class PanelButton(
         if s is None:
             return
         if self.action == "cancel":
-            interaction.client.store.delete_draft(s.id)
-            await interaction.response.edit_message(
-                content="Cancelled. Nothing was posted.", embed=None, view=None
-            )
+            await interaction.response.defer()  # deleting can be slow, such as during a backup
+            if interaction.client.store.delete_draft(s.id):
+                await interaction.edit_original_response(
+                    content="Cancelled. Nothing was posted.", embed=None, view=None
+                )
+            else:  # it changed just now
+                await own_draft(interaction, s.id)  # says how
         elif self.action == "check":
             await refresh(interaction, s.id)
         elif self.action == "create":

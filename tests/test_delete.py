@@ -24,7 +24,7 @@ from bot.resume import ResumeButton
 from bot.voting import VoteButton
 from storage.store import Store
 from tests.fakes import CHANNEL, GUILD, error, press, said
-from tests.test_bot import created, draft, failing, two_sets, voting
+from tests.test_bot import button, created, draft, failing, two_sets, voting
 
 TABLES = ("sets", "batches", "hands", "posts", "votes", "removals")
 NOW = int(time.time())
@@ -116,6 +116,103 @@ async def test_deleting_works_while_the_database_is_being_read(bot, tmp_path, cr
     bot.closer.delete_old()  # hourly, and when the bot starts
     assert not in_files(tmp_path, "UW Momo")
     bot.closer.stop()
+
+
+def expires_during(bot, name, it):
+    """Make a deletion so slow that Discord no longer takes an answer after it."""
+    real = getattr(bot.store, name)
+
+    def slow(set_id):
+        for answer in ("send_message", "edit_message", "defer"):
+            getattr(it.response, answer).side_effect = error(discord.NotFound, 404)
+        return real(set_id)
+
+    setattr(bot.store, name, slow)
+
+
+async def test_a_slow_deletion_is_answered_in_time(bot):
+    set_id, _, thread_id = await voting(bot)
+    it = press(bot, channel_id=thread_id)
+    expires_during(bot, "delete_set", it)
+    await ThreadButton("deletenow", set_id).callback(it)
+    await settle(bot)
+    texts = [call.kwargs["content"] for call in it.edit_original_response.call_args_list]
+    assert texts == [
+        "The set is deleted. Removing its messages…",
+        "The set and its messages are deleted.",
+    ]
+    it.followup.send.assert_not_called()
+    it = press(bot)
+    s = draft(bot)
+    expires_during(bot, "delete_draft", it)
+    await button("cancel", s.id).callback(it)
+    assert "Cancelled" in it.edit_original_response.call_args.kwargs["content"]
+    assert bot.store.get(s.id) is None
+    bot.closer.stop()
+
+
+async def test_nothing_is_deleted_if_the_answer_fails(bot):
+    """The person sees that it failed, and can press the button again."""
+    set_id, _, thread_id = await voting(bot)
+    it = press(bot, channel_id=thread_id)
+    it.response.defer.side_effect = error(discord.NotFound, 404)
+    await ThreadButton("deletenow", set_id).callback(it)
+    assert bot.store.get(set_id) and not bot.remover.panels
+    await confirm(bot, set_id, thread_id)
+    await settle(bot)
+    assert rows(bot) == {}
+    bot.closer.stop()
+
+
+async def test_a_deletion_that_fails_after_the_answer_says_so(bot, tmp_path):
+    set_id, _, thread_id = await voting(bot)
+    bot.conn.execute("PRAGMA busy_timeout = 0")
+    with closing(sqlite3.connect(tmp_path / "t.db")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        it = await confirm(bot, set_id, thread_id)
+    assert "Something went wrong" in said(it) and bot.store.get(set_id)
+    it.edit_original_response.assert_not_called()
+    assert not bot.remover.panels
+    await confirm(bot, set_id, thread_id)
+    await settle(bot)
+    assert rows(bot) == {}
+    bot.closer.stop()
+
+
+@pytest.mark.parametrize("now", ["gone", "posting"])
+async def test_a_set_that_changes_while_the_press_is_answered(bot, now):
+    """Such as by a second press."""
+    set_id, _, thread_id = await voting(bot)
+    it = press(bot, channel_id=thread_id)
+    answer = it.response.defer.side_effect
+
+    def change():
+        answer()
+        if now == "gone":
+            bot.store.delete_set(set_id)
+        else:
+            bot.store.update(set_id, status="posting")
+
+    it.response.defer.side_effect = change
+    await ThreadButton("deletenow", set_id).callback(it)
+    assert ("don't have this set" if now == "gone" else "still posting") in said(it)
+    it.edit_original_response.assert_not_called()
+    assert not bot.remover.panels
+    bot.closer.stop()
+
+
+async def test_a_setup_created_while_cancelling_is_not_called_cancelled(bot):
+    s, it = draft(bot), press(bot)
+    answer = it.response.defer.side_effect
+
+    def create():
+        answer()
+        bot.store.update(s.id, status="posting")
+
+    it.response.defer.side_effect = create
+    await button("cancel", s.id).callback(it)
+    assert "already been created" in said(it) and bot.store.get(s.id)
+    it.edit_original_response.assert_not_called()
 
 
 async def own_thread(bot):
