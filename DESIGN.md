@@ -60,8 +60,8 @@ hand counts, and the buttons **Create thread** (or **Create post** or **Post han
   and the two counts match. A full postboard list can't have more of a card than the main deck and
   sideboard together. Without a sideboard these can't be checked, and the panel says so.
 - Any line of the ins and outs that isn't understood is a block. In a decklist it is a warning.
-- A full postboard list with less than half as many cards as the main deck is a block. It is most
-  likely the sideboard, pasted in the wrong box.
+- A full postboard list with less than half as many cards as the main deck, or with all its cards under
+  a Sideboard heading, is a block. It is most likely the sideboard, pasted in the wrong box.
 - If the decklist can't be read, the sideboarding is kept but not checked until it can.
 - At most 30 hands at a time, preboard and postboard together, and 60 in one set, to keep threads
   usable.

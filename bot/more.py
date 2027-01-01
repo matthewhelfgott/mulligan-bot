@@ -170,7 +170,7 @@ async def offer(
             mistakes = check.postboard.problems
             if mistakes and settled:  # accepted by an older version
                 mistakes = [
-                    "This set's postboard list isn't a full deck, and it can't be changed once "
+                    "This set's sideboarding can't be used any more, and it can't be changed once "
                     "postboard hands are posted. Start a new set with /mulligan new."
                 ]
             warnings += check.postboard.warnings

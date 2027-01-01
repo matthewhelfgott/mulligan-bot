@@ -66,10 +66,16 @@ def read_postboard(deck: Decklist, text: str) -> Postboard:
     sideboard_only = not full.can_deal and full.sideboard
     if sideboard_only or (full.can_deal and full.main_count * 2 < deck.main_count):
         size = full.main_count + (full.sideboard_count if sideboard_only else 0)
-        post.main, post.warnings = full.main, []
+        post.main = full.main
+        # The size is the problem here, so it isn't a warning as well.
+        post.warnings = [w for w in post.warnings if not w.startswith("The main deck has")]
+        if size * 2 < deck.main_count:
+            reason = f"That is only {size} card{'s' if size != 1 else ''}, and the main deck has "
+            reason += f"{deck.main_count}."
+        else:
+            reason = "These cards are under a Sideboard heading."
         post.problems.append(
-            f"That is only {size} card{'s' if size != 1 else ''}, and the main deck has "
-            f"{deck.main_count}. Type the cards that go out and in (-1 Card, +1 Card), or the full "
+            f"{reason} Type the cards that go out and in (-1 Card, +1 Card), or the full "
             "postboard list. A sideboard goes in the decklist, not here."
         )
         return post
