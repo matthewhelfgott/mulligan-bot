@@ -161,10 +161,10 @@ async def test_the_sideboarding_form_shows_the_matchup_and_the_deck(bot):
     (cards,) = texts(form)
     assert cards == (  # nothing is known about the cards, so they aren't split
         "**Main deck (60)**\n```\n"
-        "1 Get Lost           52 Plains\n"
-        "4 Momo, Friendly F…  3 Practiced Offense\n"
+        "1 Get Lost         52 Plains\n"
+        "4 Momo, Friendly…  3 Practiced Offe…\n"
         "```\n**Sideboard (3)**\n```\n"
-        "1 Practiced Offense  2 Seam Rip\n"
+        "1 Practiced Offe…  2 Seam Rip\n"
         "```"
     )
 
@@ -173,10 +173,10 @@ async def test_the_sideboarding_form_has_spells_and_lands_in_columns(bot):
     bot.store.save_cards({"plains": (True, False), "get lost": None}, 0)
     expected = (
         "**Main deck (60)**\n```\n"
-        "Spells (8)           Lands (52)\n"
-        "1 Get Lost           52 Plains\n"  # an unknown card is with the spells
-        "4 Momo, Friendly F…\n"
-        "3 Practiced Offense\n"
+        "Spells (8)         Lands (52)\n"
+        "1 Get Lost         52 Plains\n"  # an unknown card is with the spells
+        "4 Momo, Friendly…\n"
+        "3 Practiced Offe…\n"
         "```"
     )
     s, it = draft(bot), press(bot)
@@ -196,19 +196,19 @@ async def test_without_a_readable_deck_the_form_only_shows_the_matchup(bot, deck
 
 
 async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
-    main = "\n".join(f"1 *_~ Long Card Name {i} ~_*" for i in range(75))
-    side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(75))
+    main = "\n".join(f"1 *_~ Long Card Name {i} ~_*" for i in range(90))
+    side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(90))
     long = {"deck_name": "*" * 60, "opponent": "_" * 60}
     form = form_for("board", draft(bot, deck=f"{main}\nSideboard\n{side}", **long))
     assert len(form.cards.description) == 100  # Discord's limit
     (cards,) = texts(form)
     assert len(cards) <= 3000
     main, side = cards.split("\n**Sideboard")
-    assert "1 *_~ Long Card Na…" in main  # code blocks show formatting characters as they are
+    assert "1 *_~ Long Card…" in main  # code blocks show formatting characters as they are
     shown = main.count("1 *_~ Long")
-    assert 0 < shown < 75 and main.endswith(f"```\n…and {75 - shown} more, not shown")
+    assert 0 < shown < 90 and main.endswith(f"```\n…and {90 - shown} more, not shown")
     shown = side.count("2 *_~ Other")
-    assert 0 < shown < 75 and side.endswith(f"```\n…and {150 - 2 * shown} more, not shown")
+    assert 0 < shown < 90 and side.endswith(f"```\n…and {180 - 2 * shown} more, not shown")
 
 
 @pytest.mark.parametrize("lands_known", [False, True])

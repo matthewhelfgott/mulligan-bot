@@ -17,7 +17,8 @@ from storage.store import Ballot, MulliganSet
 COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
 EMBED_TEXT_MAX = 4096
 CARD_NAME_MAX = 100  # Discord's limit for a line to choose in a form. Real names are shorter
-FORM_LINE = 40  # characters in a code block line of a form: an iPhone fits 40, Chrome 49
+# Characters in a code block line of a form. An iPhone 402 points wide fits 40, one of 375 about 37.
+FORM_LINE = 36
 BOARDS = {Board.PRE: "Preboard", Board.POST: "Postboard"}
 
 
