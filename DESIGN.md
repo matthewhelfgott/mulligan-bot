@@ -331,6 +331,7 @@ explaining how to export and paste.
   cards sort with the spells, and hands containing one are left out of the land breakdown.
 - Links to the card pictures come with the same lookup, and are asked for again after 90 days. Cards
   known from before are asked about once more, and a lookup that fails takes away nothing known.
+  After one, pictures wait two minutes, so that nobody waits for them while Scryfall is down.
 - Every message is saved as planned before it is sent, with its ID after, so a restart part-way
   through resumes. Before resuming, the bot checks its own recent messages in the thread, in case one
   was sent but not recorded.
@@ -338,7 +339,8 @@ explaining how to export and paste.
   everything is posted, so a delay in posting never uses up voting time.
 - Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
   deleted.
-- User text can't mention anyone, add links or break formatting. Long names are cut to fit.
+- User text can't mention anyone or break formatting, and names on a hand can't add links.
+  Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,
   who asked, when), `hands` (batch, board, number, size, play/draw, cards) and `votes` (hand, user,
   choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets'

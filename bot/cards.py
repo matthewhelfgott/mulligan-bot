@@ -21,7 +21,7 @@ PER_REQUEST = 75  # Scryfall's limit
 MAX_SINGLE = 15  # names looked up one by one, at most, in one go
 GAP_S = 0.5  # between requests
 ASK_AGAIN_S = 24 * 3600  # for what Scryfall didn't have: new cards and pictures appear
-PAUSE_S = 10 * 60  # after a failed lookup, before only pictures are asked for again
+PAUSE_S = 2 * 60  # after a failed lookup, before only pictures are asked for again
 REFRESH_S = 90 * 24 * 3600  # in case a picture moved
 
 
@@ -43,8 +43,7 @@ class Cards:
                 for key, name in by_key.items()
                 if key not in known or _ask_again(known[key], now)
             }
-            needed = [key for key in ask if key not in known or not _types_known(known[key])]
-            if not needed and time.monotonic() < self._pictures_from:
+            if _types_known(known, ask) and time.monotonic() < self._pictures_from:
                 return True
             try:
                 for i in range(0, len(ask), PER_REQUEST):
@@ -57,10 +56,11 @@ class Cards:
                         await asyncio.sleep(GAP_S)
                         cards[key] = other_name(key, await self._fetch_named(part[key]))
                     self.store.save_cards(cards, now)
+                    self._pictures_from = 0.0  # Scryfall answers again
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
                 log.warning("Scryfall lookup failed: %r", exc)
                 self._pictures_from = time.monotonic() + PAUSE_S
-                return not needed
+                return _types_known(self.store.card_rows(ask), ask)  # part may be saved
         return True
 
     async def _fetch(self, names: Iterable[str]) -> dict:
@@ -113,8 +113,11 @@ class Cards:
         return [name for name in names if found.get(card_key(name), True) is None]
 
 
-def _types_known(row: dict) -> bool:
-    return row["land"] is not None and row["land_back"] is not None
+def _types_known(rows: dict[str, dict], keys: Iterable[str]) -> bool:
+    return all(
+        key in rows and rows[key]["land"] is not None and rows[key]["land_back"] is not None
+        for key in keys
+    )
 
 
 def _ask_again(row: dict, now: int) -> bool:

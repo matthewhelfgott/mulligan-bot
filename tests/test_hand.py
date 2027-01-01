@@ -11,11 +11,13 @@ import discord
 import pytest
 from discord.http import handle_message_parameters
 
-from bot.cards import ASK_AGAIN_S, REFRESH_S, match_up
-from bot.hand import NO_PICTURE
+from bot.cards import ASK_AGAIN_S, PAUSE_S, REFRESH_S, match_up
+from bot.hand import NO_PICTURE, HandView
 from bot.poster import Poster
 from bot.text import inert
 from bot.voting import BottomForm, PeekButton, ShowVotesButton, VoteButton, vote_view
+from engine.deal import Board
+from engine.deal import Hand as DealtHand
 from tests.fakes import FakeThread, as_read, error, press, said
 from tests.test_bot import check_hand, created, voting
 
@@ -254,15 +256,18 @@ def test_the_picture_is_the_whole_card_and_the_front():
     assert [found[key][2] for key in "abc"] == [LINK.format("A"), "front", ""]
 
 
-async def test_known_cards_are_asked_about_once_more_for_their_picture(bot):
+async def test_known_cards_are_asked_about_once_more_for_their_picture(bot, monkeypatch):
     bot.conn.execute("INSERT INTO cards (key, land, land_back, checked_at) VALUES ('opt', 0, 0, 1)")
     bot.cards._fetch = AsyncMock(side_effect=aiohttp.ClientConnectionError())
+    clock = SimpleNamespace(now=1000.0, time=time.time)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr("bot.cards.time", clock)  # only there: asyncio needs the real one
     for _ in range(2):
         assert await bot.cards.learn(["Opt"])  # all that the setup needs is known
     bot.cards._fetch.assert_called_once()  # and it doesn't wait for a picture every time
     assert not await bot.cards.learn(["Opt", "Plains"])
 
-    bot.cards._pictures_from = 0
+    clock.now += PAUSE_S
     bot.cards._fetch = AsyncMock(return_value={"not_found": [{"name": "Opt"}], "data": []})
     await bot.cards.learn(["Opt"])
     assert bot.cards.lands(["Opt"]) == {"opt": False}  # not forgotten
@@ -280,3 +285,33 @@ async def test_known_cards_are_asked_about_once_more_for_their_picture(bot):
     bot.conn.execute("UPDATE cards SET checked_at = ?", (now - REFRESH_S - 5,))
     await bot.cards.learn(["Opt"])
     assert bot.cards._fetch.call_count == 2
+
+
+async def test_pictures_are_asked_for_again_as_soon_as_scryfall_answers(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    bot.conn.execute("INSERT INTO cards (key, land, land_back, checked_at) VALUES ('opt', 0, 0, 1)")
+    bot.cards._fetch = AsyncMock(side_effect=aiohttp.ClientConnectionError())
+    assert await bot.cards.learn(["Opt"])
+    bot.cards._fetch = AsyncMock(side_effect=bot.scryfall)
+    assert await bot.cards.learn(["Plains"])
+    await bot.cards.learn(["Opt"])
+    assert bot.cards._fetch.call_count == 2
+
+
+async def test_no_warning_when_only_later_pictures_fail(bot, monkeypatch):
+    monkeypatch.setattr("bot.cards.GAP_S", 0)
+    names = [f"Card {i}" for i in range(80)]
+    bot.conn.executemany(
+        "INSERT INTO cards (key, land, land_back, checked_at) VALUES (?, 0, 0, 1)",
+        [(name.lower(),) for name in names],
+    )
+    first = await bot.scryfall(["Plains", *names[:74]])
+    bot.cards._fetch = AsyncMock(side_effect=[first, aiohttp.ClientConnectionError()])
+    assert await bot.cards.learn(["Plains", *names])
+    assert bot.cards.lands(["Plains"]) == {"plains": True}
+
+
+def test_the_plain_list_cuts_long_names():
+    dealt = DealtHand(Board.PRE, 1, 7, True, tuple(f"{i}" + "x" * 900 for i in range(7)))
+    button = VoteButton(1, True)
+    check_hand(HandView(dealt, "GW", {}, {}, "-# Voted (0)", [button], folds=False))
