@@ -1,8 +1,9 @@
 """**Full details** and **Who voted what**: every hand with its votes, in one private message with
 buttons and a menu to go through it.
 
-Each button carries the hand it leads to, and everything is worked out again on each press. So
-pressing twice is harmless, and the buttons work after a restart."""
+Each button carries the page it is on, and everything is worked out again on each press. So pressing
+twice leads to the same place, hands added meanwhile aren't passed over, and the buttons work after
+a restart."""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ WHOLE_MAX = 4000  # a set that fits in this many characters is shown whole, with
 PART_MAX = 4000  # of an embed's 4,096 characters
 NAMES_MAX = 2000  # for one list of names, so that a group with its cards fits in a part
 MENU_MAX = 25  # Discord's limit
-LAST_PART = 99
 GONE = "I don't have this set any more."
 
 # A hand as its title, and the pieces below it. Only a hand that is too long for one message is
@@ -40,18 +40,21 @@ async def open_pages(interaction: discord.Interaction, s: MulliganSet, kind: str
         embed = discord.Embed(title=TITLES[kind], description=parts[0])
         await reply(interaction, None, embed=embed)
     else:
-        embed, view = _page(interaction, kind, s, results, 0, 1)
+        embed, view = _page(interaction, kind, s, results, results[0].id)
         await reply(interaction, None, embed=embed, view=view)
 
 
-async def _turn_to(interaction: discord.Interaction, kind: str, hand_id: int, part: int) -> None:
-    """Change the message to the page that has this hand."""
+async def _turn(
+    interaction: discord.Interaction, kind: str, hand_id: int, part: int = 1, way: str = ""
+) -> None:
+    """Change the message to the page that has this hand, or to the one before or after it."""
     store = interaction.client.store
     s = store.set_of_hand(hand_id)
     if s is None or s.thread_id != interaction.channel_id:
         await interaction.response.edit_message(content=GONE, embed=None, view=None)
         return
-    embed, view = _page(interaction, kind, s, _posted(store.results(s.id)), hand_id, part)
+    results = _posted(store.results(s.id))
+    embed, view = _page(interaction, kind, s, results, hand_id, part, way)
     await interaction.response.edit_message(embed=embed, view=view)
 
 
@@ -61,33 +64,42 @@ def _page(
     s: MulliganSet,
     results: Sequence[HandVotes],
     hand_id: int,
-    part: int,
+    part: int = 1,
+    way: str = "",
 ) -> tuple[discord.Embed, discord.ui.View]:
-    """The page with this hand, or the first. Its hands don't depend on the votes, so a page that
-    is too long has parts instead of moving hands to the next one."""
+    """The page with this hand, or with `way` the one before or after it ("prev" or "next"). Its
+    hands don't depend on the votes, so a page that is too long has parts instead of moving hands
+    to the next one."""
+    # Names come from all votes, or the number that tells two people apart could come and go.
+    ballots = interaction.client.store.ballots(s.id)
+
+    def parts_of(i: int) -> list[str]:
+        return _parts(_texts(interaction, kind, s, groups[i], ballots))
+
     groups = _groups(results, HANDS_PER_PAGE[kind])
     at = next((i for i, g in enumerate(groups) if hand_id in [r.id for r in g]), 0)
+    parts = parts_of(at)
+    if way == "next" and part >= len(parts) and at + 1 < len(groups):
+        at, part = at + 1, 1
+        parts = parts_of(at)
+    elif way == "prev" and part == 1 and at > 0:
+        at -= 1
+        parts = parts_of(at)
+        part = len(parts)
+    elif way:
+        part = max(part + (1 if way == "next" else -1), 1)
+    part = min(part, len(parts))  # some may be gone, if votes changed
     group = groups[at]
-    # Names come from all votes, or the number that tells two people apart could come and go.
-    parts = _parts(_texts(interaction, kind, s, group, interaction.client.store.ballots(s.id)))
-    part = min(part, len(parts))
     where = _span(group) + (f", part {part} of {len(parts)}" if len(parts) > 1 else "")
     embed = discord.Embed(title=TITLES[kind], description=parts[part - 1])
     embed.set_footer(text=f"{where} · Page {at + 1} of {len(groups)}")
 
-    before = after = None
-    if part > 1:
-        before = group[0].id, part - 1
-    elif at > 0:
-        before = groups[at - 1][0].id, LAST_PART
-    if part < len(parts):
-        after = group[0].id, part + 1
-    elif at + 1 < len(groups):
-        after = groups[at + 1][0].id, 1
+    first = at == 0 and part == 1
+    last = at + 1 == len(groups) and part == len(parts)
     view = discord.ui.View(timeout=None)
-    for way, target in (("prev", before), ("next", after)):
-        button = PageButton(kind, way, *(target or (group[0].id, part)))
-        button.item.disabled = target is None
+    for direction, at_the_end in (("prev", first), ("next", last)):
+        button = PageButton(kind, direction, group[0].id, part)
+        button.item.disabled = at_the_end
         view.add_item(button)
     if len(groups) > 1:
         view.add_item(PagePicker(kind, _menu(groups, at)))
@@ -242,7 +254,7 @@ class PageButton(
     discord.ui.DynamicItem[discord.ui.Button],
     template=r"mull:page:(?P<kind>[a-z]+):(?P<way>prev|next):(?P<hand>[0-9]+):(?P<part>[0-9]+)",
 ):
-    """Leads to the page with a hand. `way` also keeps the two IDs in a message different."""
+    """Leads to the page before or after the one it is on, which is known by its first hand."""
 
     def __init__(self, kind: str, way: str, hand_id: int, part: int) -> None:
         super().__init__(
@@ -252,14 +264,14 @@ class PageButton(
                 custom_id=f"mull:page:{kind}:{way}:{hand_id}:{part}",
             )
         )
-        self.kind, self.hand_id, self.part = kind, hand_id, part
+        self.kind, self.way, self.hand_id, self.part = kind, way, hand_id, part
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(match["kind"], match["way"], int(match["hand"]), int(match["part"]))
 
     async def pressed(self, interaction: discord.Interaction) -> None:
-        await _turn_to(interaction, self.kind, self.hand_id, self.part)
+        await _turn(interaction, self.kind, self.hand_id, self.part, self.way)
 
 
 class PagePicker(
@@ -267,7 +279,7 @@ class PagePicker(
     discord.ui.DynamicItem[discord.ui.Select],
     template=r"mull:pages:(?P<kind>[a-z]+)",
 ):
-    """Jumps to a page. Its lines carry a hand, like the buttons."""
+    """Jumps to a page. Each line carries the first hand there."""
 
     def __init__(self, kind: str, options: list[discord.SelectOption]) -> None:
         super().__init__(
@@ -282,4 +294,4 @@ class PagePicker(
         return cls(match["kind"], item.options)
 
     async def pressed(self, interaction: discord.Interaction) -> None:
-        await _turn_to(interaction, self.kind, int(self.item.values[0]), 1)
+        await _turn(interaction, self.kind, int(self.item.values[0]))

@@ -9,7 +9,7 @@ from datetime import datetime
 import discord
 
 from bot.more import open_more_form
-from bot.paging import open_pages
+from bot.paging import GONE, open_pages
 from bot.resume import offer_resume
 from bot.text import BOARDS, block, bottom_line, cards_line, plain
 from bot.ui import Pressable, reply

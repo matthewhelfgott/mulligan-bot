@@ -149,6 +149,24 @@ async def test_going_through_the_pages(bot, big):
     assert pages.where.endswith("Page 1 of 2")
 
 
+@pytest.mark.parametrize(("action", "sizes"), [("details", [3, 3, 2, 3, 1]), ("voters", [6, 2, 4])])
+async def test_every_hand_comes_once_and_in_order(bot, big, action, sizes):
+    for board, total in (("pre", "5"), ("post", "2")):
+        _, confirm = await ask_more(bot, big.set_id, board, total)
+        await confirm.callback(press(bot, channel_id=big.thread))
+        await bot.poster.post(big.set_id)
+    for r in bot.store.results(big.set_id):
+        for user in range(40):
+            bot.store.vote(r.id, user, f"Somebody {user}", False, 1)
+    embeds = await all_pages(bot, big.set_id, action)
+    hands = [re.findall(r"\[(\(\w+\) Hand \d+)\]", e.description) for e in embeds]
+    assert [len(h) for h in hands] == sizes
+    wanted = [f"(Pre) Hand {n:02d}" for n in range(1, 9)] + [
+        f"(Post) Hand {n:02d}" for n in range(1, 5)
+    ]
+    assert [name for h in hands for name in h] == wanted
+
+
 async def test_pressing_twice_or_from_an_old_page_leads_to_the_same_place(bot, big):
     one, other = await Pages.open(bot, big.set_id), await Pages.open(bot, big.set_id)
     button = one.button("Next")
@@ -169,10 +187,10 @@ async def test_changes_while_someone_is_paging(bot, big):
     assert "**Keep (2):** Ann, Voter 2" in pages.embed.description
     assert pages.where == "(Pre) Hands 01–03 · Page 1 of 2"  # the new hand isn't posted yet
     await bot.poster.post(big.set_id)
-    await pages.jump("(Post) Hands 01–02")
-    assert pages.where == "(Post) Hands 01–02 · Page 3 of 3"
-    await pages.previous()
+    await pages.next()  # drawn before the hand was there
     assert pages.hands == ["(Pre) Hand 04"] and pages.where == "(Pre) Hand 04 · Page 2 of 3"
+    await pages.next()
+    assert pages.where == "(Post) Hands 01–02 · Page 3 of 3"
 
 
 async def test_a_deleted_set_says_so_on_the_page_itself(bot, big):
@@ -211,9 +229,10 @@ async def test_a_long_page_has_parts_and_keeps_its_hands(bot, big):
     # The votes changed, and the part is gone.
     for user in range(1, 30):
         bot.store.vote(hand.id, user, f"Voter {user}", False, 2)
-    gone = PageButton("details", "next", hand.id, 7)
-    await pages.press(gone)
+    await pages.press(PageButton("details", "prev", hand.id, 7))
     assert pages.where == "(Pre) Hands 01–03 · Page 1 of 2"
+    await pages.press(PageButton("details", "next", hand.id, 7))
+    assert pages.where == "(Post) Hands 01–02 · Page 2 of 2"
 
 
 async def test_people_with_the_same_name_are_told_apart_on_every_page(bot, big):

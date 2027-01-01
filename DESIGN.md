@@ -230,8 +230,8 @@ If that doesn't fit in one message, it has pages of three hands, with **Previous
 jump. **Who voted what** works the same way, with six hands per page.
 - Short pages suit a phone, and with three hands the menu has a line for every page: Discord allows 25.
   The sizes are in `bot/paging.py`. With smaller pages, a line covers several.
-- Each button carries the hand it leads to. So pressing twice skips nothing, people don't affect each
-  other, and the buttons work after a restart.
+- Each button carries the page it is on. So pressing twice skips nothing, hands added meanwhile aren't
+  passed over, people don't affect each other, and the buttons work after a restart.
 - Votes never move a hand to another page. A page that is too long for one message has parts, and a hand
   that goes on in the next part repeats its title. Postboard hands start on a new page.
 - A list of over 2,000 characters of names stops after a whole name and says how many more there are.
