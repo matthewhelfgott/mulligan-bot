@@ -98,6 +98,14 @@ def test_a_full_list_with_rules_and_bullets(bullet):
     assert post.ok and post.warnings == [] and count(post.main) == 60
 
 
+def test_a_pasted_sideboard_is_not_a_postboard_deck():
+    for text in ("1 Practiced Offense\n14 Seam Rip", "29 Plains"):
+        post = read_postboard(DECK, text)
+        assert len(post.problems) == 1 and "A sideboard goes in the decklist" in post.problems[0]
+    limited = read_decklist("40 Plains\nSideboard\n45 Opt")
+    assert read_postboard(limited, "20 Plains\n20 Opt").ok
+
+
 def test_a_full_list_carries_its_warnings():
     assert (
         "59 cards"

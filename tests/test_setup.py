@@ -1,7 +1,13 @@
 import pytest
 
 from engine.deal import HandCounts
-from engine.setup import check_setup, describe_hours, read_counts, read_hours
+from engine.setup import (
+    check_setup,
+    describe_hours,
+    read_counts,
+    read_counts_or_usual,
+    read_hours,
+)
 
 SIXTY = "60 Plains\nSideboard\n2 Opt"
 
@@ -34,7 +40,12 @@ def test_a_good_setup():
         ({"board": "x.com/1"}, "That's a link"),
         ({"post": 1}, "need sideboarding"),
         ({"pre": 0}, "at least one hand"),
-        ({"pre": 20, "board": "-1 Plains\n+1 Opt", "post": 11}, "too many"),
+        (
+            {"pre": 20, "board": "-1 Plains\n+1 Opt", "post": 11},
+            "preboard and postboard together.",
+        ),
+        ({"pre": 31}, "The most is 30."),
+        ({"board": "9 Opt\n6 Duress", "post": 8}, "Sideboarding: That is only 15 cards."),
     ],
 )
 def test_problems(kw, words):
@@ -59,7 +70,30 @@ def test_bad_voting_time(text):
         read_hours(text)
 
 
+def test_sideboarding_is_not_checked_without_a_deck():
+    c = check(deck="hello", board="-1 Plains\n+1 Opt", post=8)
+    assert c.postboard is None and len(c.problems) == 1 and "0 cards" in c.problems[0]
+
+
 def test_counts():
-    assert read_counts("8", "", " 2 ") == HandCounts(8, 0, 2)
-    with pytest.raises(ValueError):
-        read_counts("eight", "", "")
+    assert read_counts("8", "", " 2 ") == HandCounts(10, 0, 2)
+    for bad in ("eight", "-1", "1.5"):
+        with pytest.raises(ValueError):
+            read_counts("8", bad, "")
+
+
+@pytest.mark.parametrize(
+    ("typed", "counts", "words"),
+    [
+        (("6", "2", ""), HandCounts(8, 2), []),
+        (("30", "", ""), HandCounts(30), []),
+        (("6", "two", "1"), HandCounts(7, 0, 1), ["“two” can't be", "I put 0 at 6 cards"]),
+        (("x", "2", "-1"), HandCounts(10, 2), ["I put 8 at 7 cards", "I put 0 at 5 cards"]),
+        (("0", "", "0"), HandCounts(8), ["at least one hand", "I put back 8 hands at 7"]),
+        (("20", "11", "0"), HandCounts(8), ["31 hands is too many", "I put back 8 hands at 7"]),
+    ],
+)
+def test_counts_that_cannot_be_used_are_replaced(typed, counts, words):
+    found, problems = read_counts_or_usual(*typed)
+    assert found == counts and bool(problems) == bool(words)
+    assert all(w in " ".join(problems) for w in words)

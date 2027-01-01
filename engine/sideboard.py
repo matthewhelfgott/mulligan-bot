@@ -69,6 +69,14 @@ def read_postboard(deck: Decklist, text: str) -> Postboard:
             "That is neither ins and outs (-1 Card, +1 Card) nor a full postboard list."
         )
         return post
+    if full.main_count * 2 < deck.main_count:  # most likely the sideboard
+        post.main = full.main
+        post.problems.append(
+            f"That is only {full.main_count} cards. Type the cards that go out and in "
+            "(-1 Card, +1 Card), or the full postboard list. A sideboard goes in the decklist, "
+            "not here."
+        )
+        return post
     known = merge(deck.main + deck.sideboard)
     if deck.sideboard:
         post.main = _resolve(full.main, known, "main deck or sideboard", post)

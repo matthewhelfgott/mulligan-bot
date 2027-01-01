@@ -35,6 +35,7 @@ from bot.text import FORM_LINE, form_list
 from bot.voting import PeekButton, ShowVotesButton, VoteButton, vote_view, voted_line
 from engine.deal import HandCounts
 from engine.decklist import card_key, read_decklist
+from engine.setup import read_counts_or_usual
 from engine.sideboard import Postboard
 from tests.fakes import (
     CHANNEL,
@@ -77,6 +78,20 @@ async def fill(form, it, **values):
     await form.on_submit(it)
 
 
+async def start(bot, it, deck="A", opponent="B", cards=DECK, swaps="", **sizes):
+    """Both pages of /mulligan new. Returns what the message shows after the second."""
+    sizes = {"seven": "8", "six": "0", "five": "0"} | sizes
+    await fill(NewSetForm(), it, deck=deck, opponent=opponent, **sizes)
+    set_id = bot.conn.execute("SELECT MAX(id) FROM sets").fetchone()[0]
+    it = press(bot)
+    await fill(form_for("second", bot.store.get(set_id)), it, cards=cards, swaps=swaps)
+    return it.edit_original_response.call_args.kwargs
+
+
+def labels(view):
+    return [b.item.label for b in view.children]
+
+
 async def created(bot, **values):
     """Three preboard hands, at 7, 7 and 6, and two postboard hands, at 7 and 5."""
     s = draft(bot, board_text=SWAPS, pre_total=3, pre_six=1, post_total=2, post_five=1, **values)
@@ -109,19 +124,112 @@ def fields(embed):
 
 
 async def test_the_form_makes_a_draft_and_shows_the_panel(bot):
-    it = press(bot)
-    await fill(NewSetForm(), it, deck="UW  Momo", opponent="GW Offense", cards=DECK)
+    shown = await start(bot, press(bot), "UW  Momo", "GW Offense")
     s = bot.store.get(1)
     assert (s.status, s.deck_name, s.channel_id, s.pre_total) == ("draft", "UW Momo", CHANNEL, 8)
-    shown = it.edit_original_response.call_args.kwargs
     assert fields(shown["embed"])["Deck"] == "60 cards + 3 sideboard"
+    assert s.post_total == 0
     bot.channel.create_thread.assert_not_called()
 
 
-async def test_a_bad_paste_is_kept_and_can_be_fixed(bot):
+async def test_the_first_page_leads_to_the_second_and_back(bot):
     it = press(bot)
-    await fill(NewSetForm(), it, deck="A", opponent="B", cards="https://moxfield.com/decks/x")
+    await fill(NewSetForm(), it, deck="UW Momo", opponent="B", seven="6", six="2", five="")
     shown = it.edit_original_response.call_args.kwargs
+    assert shown["embed"].title == "Next: your decklist"
+    assert shown["embed"].author.name == "UW Momo v B"
+    assert "6 at 7 cards, 2 at 6, 0 at 5" in shown["embed"].description
+    assert labels(shown["view"]) == ["Add decklist", "Back", "Cancel"]
+    it = press(bot)
+    await shown["view"].children[1].callback(it)
+    back = it.response.send_modal.call_args.args[0]
+    assert back.title == "New mulligan set: page 1 of 2"
+    boxes = (back.deck, back.opponent, back.seven, back.six, back.five)
+    assert [b.component.default for b in boxes] == ["UW Momo", "B", "6", "2", "0"]
+    it = press(bot)
+    await fill(back, it, deck="UW Momo", opponent="C", seven="3", six="2", five="1")
+    assert it.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+    s = bot.store.get(1)
+    assert (s.opponent, s.pre, s.post_total) == ("C", HandCounts(6, 2, 1), 0)
+    assert bot.conn.execute("SELECT COUNT(*) FROM sets").fetchone()[0] == 1
+    it = press(bot)
+    await button("second", 1).callback(it)
+    form = it.response.send_modal.call_args.args[0]
+    assert form.title == "New mulligan set: page 2 of 2"
+    it = press(bot)
+    await fill(form, it, cards=DECK, swaps=SWAPS)
+    assert not create_disabled(it.edit_original_response.call_args.kwargs["view"])
+    s = bot.store.get(1)
+    assert s.pre == s.post == HandCounts(6, 2, 1)
+
+
+async def test_a_bad_number_on_the_first_page_is_replaced_and_can_be_fixed(bot):
+    it = press(bot)
+    await fill(NewSetForm(), it, deck="A", opponent="B", seven="6", six="*two*", five="1")
+    shown = it.edit_original_response.call_args.kwargs
+    assert shown["embed"].title == "⛔ Check your hand sizes"
+    assert "I put 0 at 6 cards" in shown["embed"].description
+    assert "\\*two\\*" in shown["embed"].description
+    assert labels(shown["view"]) == ["Fix page 1", "Cancel"]
+    assert bot.store.get(1).pre == HandCounts(7, 0, 1)
+    it = press(bot)
+    await shown["view"].children[0].callback(it)
+    it2 = press(bot)
+    await fill(
+        it.response.send_modal.call_args.args[0],
+        it2,
+        six="2",
+        **{"deck": "A", "opponent": "B", "seven": "6", "five": "1"},
+    )
+    assert it2.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+
+
+async def test_a_first_page_left_open_changes_both_boards(bot):
+    await start(bot, press(bot), swaps=SWAPS)
+    it = press(bot)
+    form = form_for("first", bot.store.get(1))
+    await fill(form, it, deck="A", opponent="B", seven="2", six="1", five="0")
+    assert "Preboard" in fields(it.edit_original_response.call_args.kwargs["embed"])
+    s = bot.store.get(1)
+    assert s.pre == s.post == HandCounts(3, 1)
+
+
+async def test_an_unfinished_first_page_can_be_cancelled_but_not_by_others(bot):
+    await fill(NewSetForm(), press(bot), deck="A", opponent="B", seven="8", six="", five="")
+    it = press(bot, user_id=501)
+    await button("second", 1).callback(it)
+    assert "expired" in said(it)
+    form = form_for("second", bot.store.get(1))
+    await button("cancel", 1).callback(press(bot))
+    assert bot.store.get(1) is None
+    it = press(bot)
+    await fill(form, it, cards=DECK, swaps="")
+    assert "expired" in said(it)
+
+
+async def test_nothing_is_created_before_the_second_page(bot):
+    await fill(NewSetForm(), press(bot), deck="A", opponent="B", seven="8", six="", five="")
+    it = press(bot)
+    await button("create", 1).callback(it)
+    assert it.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+    assert bot.store.get(1).status == "draft"
+
+
+async def test_mistakes_on_the_second_page_are_shown_on_the_panel(bot):
+    shown = await start(bot, press(bot), cards="https://moxfield.com/decks/x", swaps=SWAPS)
+    shown_fields = fields(shown["embed"])
+    assert shown_fields["Deck"] == "Needs fixing" and "Kept" in shown_fields["Sideboarding"]
+    assert shown_fields["⛔ Fix before posting"].count("- ") == 1  # only the link
+    shown = await start(bot, press(bot), swaps="9 Plains\n6 Get Lost")
+    assert "only 15 cards" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert create_disabled(shown["view"])
+    shown = await start(bot, press(bot), swaps=SWAPS, seven="16")
+    assert "32 hands is too many" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert create_disabled(shown["view"])
+
+
+async def test_a_bad_paste_is_kept_and_can_be_fixed(bot):
+    shown = await start(bot, press(bot), cards="https://moxfield.com/decks/x")
     assert "That's a link" in fields(shown["embed"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     it = press(bot)
@@ -136,10 +244,10 @@ def create_disabled(view):
 
 
 async def test_sideboarding_turns_postboard_hands_on_and_off(bot):
-    s = draft(bot)
+    s = draft(bot, pre_total=6, pre_six=2)
     await fill(form_for("board", s), press(bot), cards=SWAPS)
-    assert bot.store.get(s.id).post_total == 8
-    await fill(form_for("post", bot.store.get(s.id)), press(bot), total="16", six="3", five="")
+    assert bot.store.get(s.id).post == HandCounts(6, 2)  # the same as preboard
+    await fill(form_for("post", bot.store.get(s.id)), press(bot), seven="13", six="3", five="")
     assert bot.store.get(s.id).post.describe() == "16 hands: 13 at 7, 3 at 6"
     await fill(
         form_for("board", bot.store.get(s.id)), press(bot), cards="-1 Get Lost\n+1 Seam Rip "
@@ -237,8 +345,8 @@ async def test_more_hands_ask_for_sideboarding_in_the_same_form_as_the_panel(bot
 async def test_bad_numbers_are_refused_and_nothing_changes(bot):
     s = draft(bot)
     it = press(bot)
-    await fill(form_for("pre", s), it, total="2", six="2", five="1")
-    assert "more than 2" in said(it)
+    await fill(form_for("pre", s), it, seven="2", six="-2", five="1")
+    assert "can't be negative" in said(it)
     it = press(bot)
     await fill(form_for("names", s), it, time="soon")
     assert "3 days" in said(it)
@@ -1192,7 +1300,7 @@ async def ask_more(bot, set_id, board, total, six="0", five="0", swaps=None, use
     form = it.response.send_modal.call_args.args[0]
     form.board.component._values = [board]
     it = press(bot, user_id=user_id, channel_id=bot.store.get(set_id).thread_id)
-    await fill(form, it, total=total, six=six, five=five)
+    await fill(form, it, seven=str(int(total) - int(six) - int(five)), six=six, five=five)
     if swaps is not None:
         it = await board_it(bot, it, swaps, user_id)
     return it, find(it, DealButton)
@@ -1650,7 +1758,7 @@ async def test_people_are_told_apart_by_their_latest_names(bot):
 async def test_more_hands_have_limits_and_need_permission(bot):
     set_id, _, _ = await voting(bot)
     assert "too many at once" in said((await ask_more(bot, set_id, "pre", "31"))[0])
-    assert "more than" in said((await ask_more(bot, set_id, "pre", "1", six="2"))[0])
+    assert "at least one" in said((await ask_more(bot, set_id, "pre", "0"))[0])
     bot.channel.perms[501] = discord.Permissions(view_channel=True)
     assert "have permission to add" in said(await thread_press(bot, "more", set_id, user_id=501))
     bot.closer.stop()
@@ -1702,8 +1810,19 @@ async def test_the_biggest_panel_and_posts_fit_discords_limits(bot):
     embed, view = render(bot, bot.store.get(s.id), press(bot).user)
     check_embed(embed)
     assert len(view.to_components()) == 4
-    for action in ("names", "deck", "board", "pre", "post"):
-        assert 1 <= len(form_for(action, bot.store.get(s.id)).to_dict()["components"]) <= 5
+    for action in ("first", "second", "names", "deck", "board", "pre", "post"):
+        check_form(form_for(action, bot.store.get(s.id)))
+    check_form(NewSetForm())
+    check_form(MoreForm(bot.store.get(s.id)))
+    check_embed(panel.render_next(s, [])[0])
+    check_embed(panel.render_next(s, read_counts_or_usual("***", "***", "***")[1])[0])
+
+
+def check_form(form):
+    form = form.to_dict()
+    assert 1 <= len(form["components"]) <= 5 and len(form["title"]) <= 45
+    for part in form["components"]:
+        assert len(part.get("label") or "") <= 45 and len(part.get("description") or "") <= 100
 
 
 async def test_long_names_fit_in_every_post(bot):
@@ -1867,11 +1986,11 @@ def picker_in(view):
 
 
 async def start_in(bot, channel):
-    form, it = NewSetForm(), press(bot)
+    it = press(bot)
     it.channel = channel
-    await fill(form, it, deck="UW Momo", opponent="GW Offense", cards=DECK)
+    shown = await start(bot, it, "UW Momo", "GW Offense")
     set_id = bot.conn.execute("SELECT MAX(id) FROM sets").fetchone()[0]
-    return bot.store.get(set_id), it.edit_original_response.call_args.kwargs
+    return bot.store.get(set_id), shown
 
 
 def thread_in(parent, thread):
@@ -2344,9 +2463,7 @@ async def test_more_preboard_hands_look_up_cards_that_could_not_be_before(bot):
 
 async def test_a_list_over_the_limits_is_not_looked_up_or_posted(bot):
     big = "\n".join(f"2 Card {i}" for i in range(130))
-    it = press(bot)
-    await fill(NewSetForm(), it, deck="A", opponent="B", cards=big)
-    shown = it.edit_original_response.call_args.kwargs
+    shown = await start(bot, press(bot), cards=big)
     assert "260 cards. The limit is 250" in fields(shown["embed"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     bot.cards._fetch.assert_not_called()

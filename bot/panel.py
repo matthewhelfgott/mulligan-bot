@@ -1,4 +1,4 @@
-"""`/mulligan new`: the first form, then the private setup panel."""
+"""`/mulligan new`: a form in two pages, then the private setup panel."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from bot.permissions import (
 )
 from bot.text import block, form_list, plain, swap_lines
 from bot.ui import Form, Pressable, reply
-from engine.deal import Board, Lands, Turns, deal
+from engine.deal import MAX_PER_BATCH, Board, HandCounts, Lands, Turns, deal
 from engine.decklist import MAX_LENGTH, read_decklist
 from engine.setup import (
     DEFAULT_HANDS,
@@ -31,6 +31,7 @@ from engine.setup import (
     check_setup,
     describe_hours,
     read_counts,
+    read_counts_or_usual,
     read_hours,
 )
 from engine.sideboard import Postboard
@@ -52,6 +53,7 @@ _ASK_TIMEOUT_S = 5
 MAX_OPTIONS = 25  # Discord's limit for a menu
 _NOTES_MAX = 1000  # an embed field's limit is 1,024
 _LIST_MAX = 3000  # a form's texts can have 4,000 characters together
+_SWAPS_EXAMPLE = "-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath"
 
 
 def set_check(s: MulliganSet) -> Check:
@@ -69,6 +71,40 @@ def used_names(bot: MulliganBot, s: MulliganSet) -> set[str]:
     bot's own are saved."""
     threads = getattr(bot.get_channel(s.channel_id), "threads", ())
     return bot.store.thread_names(s.channel_id) | {t.name for t in threads}
+
+
+# ------------------------------------------------------------------------------ between the pages
+
+
+def render_next(s: MulliganSet, problems: list[str]) -> tuple[discord.Embed, discord.ui.View]:
+    """The message after page 1. Discord can't open a form straight from another."""
+    if problems:
+        title, text = "⛔ Check your hand sizes", "\n".join(plain(p) for p in problems)
+        text += "\nThe rest is kept."
+    else:
+        title = "Next: your decklist"
+        text = f"Hands: {s.pre.seven} at 7 cards, {s.pre.six} at 6, {s.pre.five} at 5."
+        text += "\nNothing is posted yet."
+    embed = discord.Embed(title=title, description=text, color=0xDD2E44 if problems else 0x5865F2)
+    embed.set_author(name=matchup(s.deck_name, s.opponent, 256))  # Discord's limit
+    grey, green = discord.ButtonStyle.secondary, discord.ButtonStyle.success
+    if problems:
+        buttons = [("first", "Fix page 1", green)]
+    else:
+        buttons = [("second", "Add decklist", green), ("first", "Back", grey)]
+    view = discord.ui.View(timeout=None)
+    for action, label, style in (*buttons, ("cancel", "Cancel", grey)):
+        custom_id = f"mull:panel:{action}:{s.id}"
+        button = discord.ui.Button(label=label, style=style, custom_id=custom_id)
+        view.add_item(PanelButton(button, action, s.id))
+    return embed, view
+
+
+async def show_next(
+    interaction: discord.Interaction, s: MulliganSet, problems: list[str] | None = None
+) -> None:
+    embed, view = render_next(s, problems or [])
+    await interaction.edit_original_response(content=None, embed=embed, view=view)
 
 
 # ----------------------------------------------------------------------------------- the panel
@@ -104,8 +140,11 @@ def render(
     size = f"{deck.main_count} cards" + (
         f" + {deck.sideboard_count} sideboard" if deck.sideboard else ""
     )
+    if not deck.can_deal:
+        size = "Needs fixing"
     if not check.postboard:
-        boarding = "None"
+        typed = bool(s.board_text.strip())
+        boarding = "Kept. I'll check it when the decklist is fixed." if typed else "None"
     elif check.postboard.problems:
         boarding = "Needs fixing"
     else:
@@ -221,6 +260,9 @@ async def refresh(interaction: discord.Interaction, set_id: int) -> None:
         await interaction.response.defer()
     s = await own_draft(interaction, set_id)  # it may have expired just now
     if s is None:
+        return
+    if not s.deck_text.strip():  # page 2 wasn't sent yet
+        await show_next(interaction, s)
         return
     check = set_check(s)
     # A list that can't be posted may be very long, and looking up all of it would take a while.
@@ -527,40 +569,155 @@ def text_field(label: str, value: str = "", *, long: bool = False, **kwargs) -> 
     return discord.ui.Label(text=label, description=description, component=box)
 
 
-class NewSetForm(Form, title="New mulligan set"):
-    def __init__(self) -> None:
-        super().__init__()
-        self.deck = text_field("Your deck's name", placeholder="UW Momo", max_length=NAME_MAX)
-        self.opponent = text_field("Opposing deck", placeholder="GW Offense", max_length=NAME_MAX)
-        self.cards = text_field(
-            "Decklist",
-            long=True,
-            max_length=MAX_LENGTH,
-            description="Paste an export. Include the sideboard if you have one.",
+class SizesForm(Form):
+    """A form that asks how many hands of each size."""
+
+    def add_sizes(self, counts: HandCounts, help_text: str) -> None:
+        self.seven = text_field(
+            "Hands at 7 cards",
+            str(counts.seven),
+            max_length=3,
+            required=False,
+            description=help_text,
         )
-        for item in (self.deck, self.opponent, self.cards):
+        self.six = text_field(
+            "Hands at 6 cards",
+            str(counts.six),
+            max_length=3,
+            required=False,
+            description="7 cards shown, 1 goes to the bottom.",
+        )
+        self.five = text_field(
+            "Hands at 5 cards",
+            str(counts.five),
+            max_length=3,
+            required=False,
+            description="7 cards shown, 2 go to the bottom.",
+        )
+        for item in (self.seven, self.six, self.five):
             self.add_item(item)
 
+    def sizes(self) -> tuple[str, str, str]:
+        """What was typed, for 7, 6 and 5 cards."""
+        return tuple(box.component.value for box in (self.seven, self.six, self.five))
+
+
+def count_values(board: Board, counts: HandCounts) -> dict[str, object]:
+    """The columns for one board's hands."""
+    b = board.value
+    return {f"{b}_total": counts.total, f"{b}_six": counts.six, f"{b}_five": counts.five}
+
+
+def board_values(s: MulliganSet, text: str) -> dict[str, object]:
+    """The columns for new sideboarding. Postboard starts with the same hands as preboard."""
+    values: dict[str, object] = {"board_text": text}
+    if not text.strip():
+        values |= count_values(Board.POST, HandCounts(0))
+    elif not s.board_text.strip():
+        values |= count_values(Board.POST, s.pre)
+    return values
+
+
+class NewSetForm(SizesForm, title="New mulligan set: page 1 of 2"):
+    """`s`: the draft to change, if they came back to this page."""
+
+    def __init__(self, s: MulliganSet | None = None) -> None:
+        super().__init__()
+        self.set_id = s.id if s else None
+        self.deck = text_field(
+            "Your deck's name",
+            s.deck_name if s else "",
+            placeholder="UW Momo",
+            max_length=NAME_MAX,
+        )
+        self.opponent = text_field(
+            "Opposing deck",
+            s.opponent if s else "",
+            placeholder="GW Offense",
+            max_length=NAME_MAX,
+        )
+        self.add_item(self.deck)
+        self.add_item(self.opponent)
+        self.add_sizes(
+            s.pre if s else HandCounts(DEFAULT_HANDS),
+            "Used for preboard, and again for postboard if you add sideboarding. "
+            f"At most {MAX_PER_BATCH} hands in total.",
+        )
+
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        store = interaction.client.store
+        counts, problems = read_counts_or_usual(*self.sizes())
+        deck = " ".join(self.deck.component.value.split()) or "My deck"
+        opponent = " ".join(self.opponent.component.value.split()) or "Unknown"
+        if self.set_id is None:
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            set_id = self._start(interaction, deck, opponent)
+        else:
+            await interaction.response.defer()
+            set_id = self.set_id
+        s = await own_draft(interaction, set_id)
+        if s is None:
+            return
+        values = count_values(Board.PRE, counts)
+        if s.board_text.strip():
+            values |= count_values(Board.POST, counts)
+        store.edit_draft(set_id, deck_name=deck, opponent=opponent, **values)
+        if problems:
+            await show_next(interaction, store.get(set_id), problems)
+        else:
+            await refresh(interaction, set_id)
+
+    @staticmethod
+    def _start(interaction: discord.Interaction, deck: str, opponent: str) -> int:
         store, now = interaction.client.store, int(time.time())
-        await interaction.response.defer(ephemeral=True, thinking=True)
         store.delete_old_drafts(now - DRAFT_LIFE_S)
         channel, thread_id = interaction.channel, None
         if isinstance(channel, discord.Thread):
             thread, channel = channel, channel.parent or channel
             # A forum post is usually where that deck is discussed, so suggest staying in it.
             thread_id = thread.id if is_forum(channel) else None
-        set_id = store.new_draft(
+        return store.new_draft(
             guild_id=interaction.guild_id,
             owner_id=interaction.user.id,
             channel_id=channel.id,
             thread_id=thread_id,
-            deck_name=" ".join(self.deck.component.value.split()) or "My deck",
-            opponent=" ".join(self.opponent.component.value.split()) or "Unknown",
-            deck_text=self.cards.component.value,
+            deck_name=deck,
+            opponent=opponent,
+            deck_text="",  # page 2 asks for it
             now=now,
         )
-        await refresh(interaction, set_id)
+
+
+class ListsForm(Form, title="New mulligan set: page 2 of 2"):
+    def __init__(self, s: MulliganSet) -> None:
+        super().__init__()
+        self.set_id = s.id
+        self.cards = text_field(
+            "Decklist",
+            s.deck_text,
+            long=True,
+            max_length=MAX_LENGTH,
+            description="Paste an export. Include the sideboard if you have one.",
+        )
+        self.swaps = text_field(
+            "Sideboarding (optional)",
+            s.board_text,
+            long=True,
+            max_length=MAX_LENGTH,
+            required=False,
+            placeholder=_SWAPS_EXAMPLE,
+            description="Leave it empty for preboard hands only. Or type ins and outs, or the full "
+            "postboard list.",
+        )
+        self.add_item(self.cards)
+        self.add_item(self.swaps)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        values = board_values(s, self.swaps.component.value)
+        await save(interaction, self.set_id, deck_text=self.cards.component.value, **values)
 
 
 class NamesForm(Form, title="Names and time"):
@@ -631,7 +788,7 @@ class SideboardingForm(Form, title="Sideboarding"):
             long=True,
             max_length=MAX_LENGTH,
             required=False,
-            placeholder="-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath",
+            placeholder=_SWAPS_EXAMPLE,
             description=matchup(s.deck_name, s.opponent, 100),  # Discord's limit
         )
         # The box comes first, because Discord only puts the cursor in it if nothing is above it.
@@ -645,51 +802,37 @@ class BoardForm(SideboardingForm):
         s = await own_draft(interaction, self.set_id)
         if s is None:
             return
-        text = self.cards.component.value
-        values: dict[str, object] = {"board_text": text}
-        if not text.strip():
-            values |= {"post_total": 0, "post_six": 0, "post_five": 0}
-        elif not s.board_text.strip():
-            values["post_total"] = DEFAULT_HANDS
-        await save(interaction, self.set_id, **values)
+        await save(interaction, self.set_id, **board_values(s, self.cards.component.value))
 
 
-class HandsForm(Form):
+class HandsForm(SizesForm):
     def __init__(self, s: MulliganSet, board: Board) -> None:
         super().__init__(title="Preboard hands" if board is Board.PRE else "Postboard hands")
         self.set_id, self.board = s.id, board
-        counts = s.pre if board is Board.PRE else s.post
-        self.total = text_field("Hands in total", str(counts.total), max_length=3)
-        self.six = text_field("How many at 6 cards", str(counts.six), max_length=3, required=False)
-        self.five = text_field(
-            "How many at 5 cards",
-            str(counts.five),
-            max_length=3,
-            required=False,
-            description="The rest are at 7 cards.",
+        if board is Board.PRE:
+            counts, mine, other = s.pre, "preboard", "postboard"
+        else:
+            counts, mine, other = s.post, "postboard", "preboard"
+        self.add_sizes(
+            counts, f"Only for {mine}. At most {MAX_PER_BATCH} hands together with {other}."
         )
-        for item in (self.total, self.six, self.five):
-            self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         try:
-            counts = read_counts(
-                self.total.component.value, self.six.component.value, self.five.component.value
-            )
+            counts = read_counts(*self.sizes())
         except ValueError as exc:
             await reply(interaction, str(exc))
             return
-        b = self.board.value
-        await save(
-            interaction,
-            self.set_id,
-            **{f"{b}_total": counts.total, f"{b}_six": counts.six, f"{b}_five": counts.five},
-        )
+        await save(interaction, self.set_id, **count_values(self.board, counts))
 
 
 def form_for(
     action: str, s: MulliganSet, used: Container[str] = (), lands: Lands | None = None
 ) -> Form:
+    if action == "first":
+        return NewSetForm(s)
+    if action == "second":
+        return ListsForm(s)
     if action == "names":
         return NamesForm(s, used)
     if action in ("pre", "post"):
