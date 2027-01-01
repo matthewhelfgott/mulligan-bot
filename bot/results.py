@@ -29,6 +29,7 @@ from storage.store import Ballot, HandVotes, MulliganSet
 
 MAX_CHOICES = 10
 PAGE_MAX = 4000  # of an embed's 4,096 characters
+GONE = "I don't have this set any more."
 
 
 def closing_embed() -> discord.Embed:
@@ -294,7 +295,7 @@ class ThreadButton(
         store = interaction.client.store
         s = store.get(self.set_id)
         if s is None or s.thread_id != interaction.channel_id:
-            await reply(interaction, "I don't have this set any more.")
+            await reply(interaction, GONE)
         elif self.action == "summary":
             await reply(interaction, None, embed=so_far_embed(store.results(s.id)))
         elif self.action == "voters":
@@ -355,10 +356,17 @@ class ThreadButton(
         bot = interaction.client
         if not await _may_delete(interaction, s):
             return
-        bot.store.delete_set(s.id)
+        await interaction.response.defer()  # deleting can be slow, such as during a backup
+        if not bot.store.delete_set(s.id):  # it changed just now, such as by a second press
+            s = bot.store.get(s.id)
+            if s is None:
+                await reply(interaction, GONE)
+            else:
+                await _may_delete(interaction, s)
+            return
         bot.poster.forget(s.id)
         try:
-            await interaction.response.edit_message(
+            await interaction.edit_original_response(
                 content="The set is deleted. Removing its messages…", view=None
             )
         finally:
