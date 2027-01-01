@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from itertools import zip_longest
 
 import discord
 
 from engine.deal import Board, Hand, HandCounts, Lands, in_order
-from engine.decklist import CardLine, Decklist, card_lines, count
+from engine.decklist import CardLine, Decklist, card_key, card_lines, count
 from engine.setup import Check
 from engine.titles import hand_title
 from storage.store import Ballot, MulliganSet
@@ -16,6 +17,8 @@ from storage.store import Ballot, MulliganSet
 COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
 EMBED_TEXT_MAX = 4096
 CARD_NAME_MAX = 100  # Discord's limit for a line to choose in a form. Real names are shorter
+# Characters in a code block line of a form. An iPhone 402 points wide fits 40, one of 375 about 37.
+FORM_LINE = 36
 BOARDS = {Board.PRE: "Preboard", Board.POST: "Postboard"}
 
 
@@ -33,23 +36,46 @@ def block(text: str, room: int = EMBED_TEXT_MAX) -> str:
     return f"```\n{text}\n```"
 
 
-def short_list(deck: Decklist, room: int) -> str:
-    """The decklist in two paragraphs, for a form. Says how many cards don't fit."""
-    parts = []
-    for title, cards in (("Main deck", deck.main), ("Sideboard", deck.sideboard)):
-        if not cards:
-            continue
-        text, left = f"**{title} ({count(cards)}):** ", count(cards)
-        for i, card in enumerate(cards):
-            # A non-breaking space keeps the number on the same line as its card.
-            piece = f"{' · ' if i else ''}{card.quantity}\u00a0{plain(card.name)}"
-            if len(text) + len(piece) > room // 2 - 40:  # leaves room for the line below
-                text = f"{text.rstrip()} …and {left} more, not shown"
-                break
-            text += piece
-            left -= card.quantity
-        parts.append(text)
-    return "\n\n".join(parts)
+def form_list(deck: Decklist, lands: Lands, room: int) -> str:
+    """The decklist in two columns, for a form. Says how many cards don't fit."""
+    side = _columns("Sideboard", deck.sideboard, {}, room // 2)
+    main = _columns("Main deck", deck.main, lands, room - len(side) - 1)
+    return "\n".join(part for part in (main, side) if part)
+
+
+def _columns(title: str, cards: Sequence[CardLine], lands: Lands, room: int) -> str:
+    """Spells and lands next to each other, each alphabetically. With only one of those, or if no
+    lands are known, the cards go on in the second column. Forms have no real columns, so spaces in
+    a code block line them up."""
+    if not cards:
+        return ""
+    total = count(cards)
+    rows = (room - 70) // (FORM_LINE + 1)  # 70: the title, the code block and the line below it
+    cards = sorted(cards, key=lambda c: card_key(c.name))
+    sides: list[list[CardLine]] = [[], []]
+    for card in cards:
+        sides[lands.get(card_key(card.name), False)].append(card)
+    heads: list[str] = []
+    if all(sides):
+        heads = [f"Spells ({count(sides[0])})", f"Lands ({count(sides[1])})"]
+        sides = [side[: rows - 1] for side in sides]
+    else:
+        cards = cards[: rows * 2]
+        half = (len(cards) + 1) // 2
+        sides = [cards[:half], cards[half:]]
+    width = (FORM_LINE - 2) // 2
+    left, right = ([_cut(f"{c.quantity} {c.name}", width) for c in side] for side in sides)
+    if heads:
+        left, right = [heads[0], *left], [heads[1], *right]
+    lines = [f"{a:<{width}}  {b}".rstrip() for a, b in zip_longest(left, right, fillvalue="")]
+    text = f"**{title} ({total})**\n" + block("\n".join(lines))
+    if hidden := total - sum(map(count, sides)):
+        text += f"\n…and {hidden} more, not shown"
+    return text
+
+
+def _cut(text: str, room: int) -> str:
+    return text if len(text) <= room else text[: room - 1].rstrip() + "…"
 
 
 def intro_embed(s: MulliganSet, counts: dict[Board, HandCounts]) -> discord.Embed:
@@ -101,7 +127,7 @@ def hand_embed(hand: Hand, opponent: str, lands: Lands) -> discord.Embed:
 
 
 def cut_name(name: str) -> str:
-    return name if len(name) <= CARD_NAME_MAX else name[: CARD_NAME_MAX - 1].rstrip() + "…"
+    return _cut(name, CARD_NAME_MAX)
 
 
 def cards_line(cards: Iterable[str], lands: Lands) -> str:

@@ -31,8 +31,10 @@ from bot.permissions import missing
 from bot.poster import Poster
 from bot.results import ThreadButton, closing_view, summary_view
 from bot.resume import ResumeButton
+from bot.text import FORM_LINE, form_list
 from bot.voting import PeekButton, ShowVotesButton, VoteButton, vote_view, voted_line
 from engine.deal import HandCounts
+from engine.decklist import card_key, read_decklist
 from engine.sideboard import Postboard
 from tests.fakes import (
     CHANNEL,
@@ -157,11 +159,34 @@ async def test_the_sideboarding_form_shows_the_matchup_and_the_deck(bot):
     assert [c["type"] for c in form.to_dict()["components"]] == [18, 10]  # box, text
     assert form.cards.description == "UW *Momo* v GW_Offense_"
     (cards,) = texts(form)
-    assert cards.replace("\u00a0", " ") == (
-        "**Main deck (60):** 4 Momo, Friendly Flier · 3 Practiced Offense · 1 Get Lost · 52 Plains"
-        "\n\n**Sideboard (3):** 1 Practiced Offense · 2 Seam Rip"
+    assert cards == (  # nothing is known about the cards, so they aren't split
+        "**Main deck (60)**\n```\n"
+        "1 Get Lost         52 Plains\n"
+        "4 Momo, Friendly…  3 Practiced Offe…\n"
+        "```\n**Sideboard (3)**\n```\n"
+        "1 Practiced Offe…  2 Seam Rip\n"
+        "```"
     )
-    assert "4\u00a0Momo, Friendly" in cards  # a number stays on the same line as its card
+
+
+async def test_the_sideboarding_form_has_spells_and_lands_in_columns(bot):
+    bot.store.save_cards({"plains": (True, False), "get lost": None}, 0)
+    expected = (
+        "**Main deck (60)**\n```\n"
+        "Spells (8)         Lands (52)\n"
+        "1 Get Lost         52 Plains\n"  # an unknown card is with the spells
+        "4 Momo, Friendly…\n"
+        "3 Practiced Offe…\n"
+        "```"
+    )
+    s, it = draft(bot), press(bot)
+    await button("board", s.id).callback(it)
+    (cards,) = texts(it.response.send_modal.call_args.args[0])
+    assert cards.startswith(expected)
+    it, _ = await ask_more(bot, await preboard_only(bot), "post", "1")
+    (cards,) = texts(await board_form(bot, it))
+    assert cards.startswith(expected)
+    bot.closer.stop()
 
 
 @pytest.mark.parametrize("deck", ["https://moxfield.com/decks/x", "nothing here"])
@@ -171,24 +196,36 @@ async def test_without_a_readable_deck_the_form_only_shows_the_matchup(bot, deck
 
 
 async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
-    main = "\n".join(f"1 *_~ Long Card Name {i} ~_*" for i in range(75))
-    side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(75))
+    main = "\n".join(f"1 *_~ Long Card Name {i} ~_*" for i in range(90))
+    side = "\n".join(f"2 *_~ Other Card {i} ~_*" for i in range(90))
     long = {"deck_name": "*" * 60, "opponent": "_" * 60}
     form = form_for("board", draft(bot, deck=f"{main}\nSideboard\n{side}", **long))
     assert len(form.cards.description) == 100  # Discord's limit
     (cards,) = texts(form)
-    assert len(cards) <= 4000
-    assert "1\u00a0\\*\\_\\~ Long Card Name 0 \\~\\_\\*" in cards
-    for part, total, each in zip(cards.split("\n\n"), (75, 150), (1, 2), strict=True):
-        shown = part.count("Name") + part.count("Other")
-        assert 0 < shown * each < total
-        assert part.endswith(f" …and {total - shown * each} more, not shown")
+    assert len(cards) <= 3000
+    main, side = cards.split("\n**Sideboard")
+    assert "1 *_~ Long Card…" in main  # code blocks show formatting characters as they are
+    shown = main.count("1 *_~ Long")
+    assert 0 < shown < 90 and main.endswith(f"```\n…and {90 - shown} more, not shown")
+    shown = side.count("2 *_~ Other")
+    assert 0 < shown < 90 and side.endswith(f"```\n…and {180 - 2 * shown} more, not shown")
+
+
+@pytest.mark.parametrize("lands_known", [False, True])
+def test_a_list_for_a_form_keeps_to_its_room(lands_known):
+    deck = read_decklist("\n".join(f"1 Card {i:03} with a long name" for i in range(250)))
+    lands = {card_key(c.name): True for c in deck.main[:20]} if lands_known else {}
+    text = form_list(deck, lands, 1500)
+    shown = text.count(" Card ")
+    assert 0 < shown < 250 and text.endswith(f"…and {250 - shown} more, not shown")
+    assert len(text) <= 1500
+    assert all(len(line) <= FORM_LINE for line in text.splitlines())
 
 
 async def test_more_hands_ask_for_sideboarding_in_the_same_form_as_the_panel(bot):
     s = draft(bot)
     assert len(MoreForm(s).to_dict()["components"]) == 4  # no box for sideboarding
-    mine, panels = MoreSideboardingForm(s, HandCounts(3)), form_for("board", s)
+    mine, panels = MoreSideboardingForm(s, {}, HandCounts(3)), form_for("board", s)
     assert mine.title == panels.title == "Sideboarding"
     for ours, theirs in zip(mine.children, panels.children, strict=True):
         ours, theirs = ours.to_component_dict(), theirs.to_component_dict()
@@ -1267,7 +1304,7 @@ async def test_typed_sideboarding_is_kept_for_each_set_and_not_for_long(bot, mon
 
     async def send(set_id, text):
         it = press(bot)
-        form = MoreSideboardingForm(bot.store.get(set_id), HandCounts(1))
+        form = MoreSideboardingForm(bot.store.get(set_id), {}, HandCounts(1))
         await fill(form, it, cards=text)
         return it
 
@@ -1289,7 +1326,7 @@ async def test_typed_sideboarding_is_kept_for_each_set_and_not_for_long(bot, mon
     await asyncio.sleep(0.1)
     assert await opened(one) is None and not more._typed
     bot.store.forget_channel(CHANNEL)
-    form = MoreSideboardingForm(draft(bot), HandCounts(1))
+    form = MoreSideboardingForm(draft(bot), {}, HandCounts(1))
     form.set_id = one
     await fill(form, press(bot), cards=wrong)
     assert not more._typed  # not for a set that is gone
