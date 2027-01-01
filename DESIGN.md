@@ -195,6 +195,11 @@ messages for it. What people wrote there stays.
 - Backups keep deleted sets until the backups themselves are replaced: the newest 14 nightly copies,
   and up to 30 days off-site if that is turned on, plus any time in the cloud storage's trash.
 
+### Help
+
+**`/mulligan help`** privately lists the commands and the main buttons, and what each one does. Its
+text is in `bot/help.py`.
+
 ## 3. Dealing hands
 
 - Each hand is an independent shuffle of the full deck, seven cards off the top.
