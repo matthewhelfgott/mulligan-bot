@@ -11,11 +11,12 @@ from engine.sideboard import Postboard, read_postboard
 
 DEFAULT_HANDS = 8
 MAX_VOTE_HOURS = 7 * 24
-_LINK = re.compile(r"^\s*(?:https?://|www\.)\S+\s*$", re.IGNORECASE)
+# A link and nothing else, also as `archidekt.com/decks/1` or `<https://...>`.
+_LINK = re.compile(r"^\s*<?(?:https?://|www\.|(?:[\w-]+\.)+[a-z]{2,}/)\S+\s*$", re.IGNORECASE)
 _TIME = re.compile(r"^(\d+)\s*(d|days?|h|hrs?|hours?)?$", re.IGNORECASE)
 LINK_HELP = (
-    "That's a link, and I can only read pasted lists for now. Open it, use the site's Export or "
-    "Copy to clipboard, and paste the text."
+    "That's a link, and I can only read pasted lists. Open it, use the site's Export or Copy to "
+    "clipboard, and paste the text."
 )
 
 

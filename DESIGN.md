@@ -34,7 +34,7 @@ For hand sizes, the user enters the total, how many at 6 and how many at 5. The 
 the panel always shows the result: `8 hands: 5 at 7, 2 at 6, 1 at 5`.
 
 **Nothing is posted until the user confirms.** The panel ends with the channel, thread name and
-hand counts, and the buttons **Create thread** and **Cancel**.
+hand counts, and the buttons **Create thread** (or **Create post** or **Post hands**) and **Cancel**.
 
 ### Checks before Create is allowed
 - The list was read, and any skipped lines are shown.
@@ -209,24 +209,27 @@ table of votes at any time.
 
 Sample:
 
-> **UW Momo v GW Offense: preboard**
+> **Results: UW Momo v GW Offense**
 > 8 hands: 4 keep, 4 mulligan
 >
-> | Hand | Keep | Mull | Result |
-> |---|---|---|---|
-> | 01 | 3 | 4 | Mulligan |
-> | 02 | 2 | 5 | Mulligan |
-> | 03 | 5 | 1 | Keep |
-> | 04 | 0 | 7 | Mulligan |
-> | 05 | 7 | 0 | Keep |
-> | 06 | 7 | 0 | Keep |
-> | 07 | 0 | 7 | Mulligan |
-> | 08 | 6 | 1 | Keep |
->
-> Unanimous: 04, 05, 06, 07
-> Closest: 01 (3-4), worth discussing
+> Closest votes: (Pre) 01: 3 keep, 4 mulligan
+> Unanimous: (Pre) 04, (Pre) 05, (Pre) 06, (Pre) 07
 
-Discord messages don't render tables, so the real one will be aligned text. It also includes:
+> **Results: preboard**
+> 8 hands: 4 keep, 4 mulligan
+>
+> | # | Size | Keep | Mull | Result |
+> |---|---|---|---|---|
+> | 01 | 7 | 3 | 4 | Mulligan |
+> | 02 | 7 | 2 | 5 | Mulligan |
+> | 03 | 5 | 5 | 1 | Keep |
+> | 04 | 7 | 0 | 7 | Mulligan |
+> | 05 | 7 | 7 | 0 | Keep |
+> | 06 | 7 | 7 | 0 | Keep |
+> | 07 | 7 | 0 | 7 | Mulligan |
+> | 08 | 7 | 6 | 1 | Keep |
+
+Discord messages don't render tables, so the real one is aligned text. It also includes:
 - Separate preboard, postboard and combined totals
 - Results by hand size, by play or draw, and by number of lands
 - Links to the closest hands only. Links don't work inside aligned text, and 60 of them don't fit
@@ -234,11 +237,11 @@ Discord messages don't render tables, so the real one will be aligned text. It a
 - Last, each 6- and 5-card hand that someone kept, with what people bottomed and how many made each
   choice, most popular first and without names. It is left out if nobody chose any cards
 
-> **(Pre) 07** · 5 cards
+> **(Pre) 03** · 5 cards
 > Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Practiced Offense · Sage of the Skies ·
 > Springleaf Drum
-> ⬇️ Gleaming Bastion · Practiced Offense (2)
-> ⬇️ Practiced Offense · Springleaf Drum (1)
+> ⬇️ Gleaming Bastion · Practiced Offense (3)
+> ⬇️ Practiced Offense · Springleaf Drum (2)
 
 The overall totals and closest votes come first, then preboard, postboard and the bottomed cards as
 separate messages, to stay within Discord's size limits. The bottomed cards can take several.
@@ -251,17 +254,16 @@ where the sideboard starts, and the user is told.
 
 ### Deck links
 
-Not supported yet: a link gets a reply explaining how to export and paste. Checked in December 2026,
-Archidekt allows automated requests. Moxfield and MTGGoldfish refuse them, and the bot won't try to
-get around that.
+The bot doesn't read them, and that isn't planned: pasting works for every site. A link gets a reply
+explaining how to export and paste.
 
 ## 6. Technical notes
 
 - Python 3.11 and discord.py, split into `engine/` (pure logic: parsing, sideboarding,
   dealing, tallying), `bot/` (Discord) and `storage/` (SQLite).
 - Bot permissions: View Channel, Send Messages, Create Public Threads, Send Messages in Threads,
-  Embed Links, Read Message History. Manage Threads, to delete empty threads, can be left out. No
-  privileged intents.
+  Embed Links, Read Message History. Manage Threads, to delete empty threads and work in locked ones,
+  can be left out. No privileged intents.
 - Arena prints some cards under its own names. Those are looked up one by one if the grouped request
   doesn't know them, and only an exact match counts, so typos are still pointed out.
 - Card types (for lands first and lands in the summary) come from Scryfall, cached locally, looked up
@@ -275,10 +277,11 @@ get around that.
 - Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
   deleted.
 - User text can't mention anyone or break formatting. Long names are cut to fit.
-- Tables: `sets` (deck, matchup, lists, settings, thread, status), `batches` (seed, who asked, end
-  time), `hands` (batch, board, number, size, play/draw, cards, message) and `votes` (hand, user,
-  choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets' messages until they
-  are gone from Discord.
+- Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,
+  who asked, when), `hands` (batch, board, number, size, play/draw, cards) and `votes` (hand, user,
+  choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets'
+  messages until they are gone from Discord. `posts` has every message of a set, with its ID once it is
+  sent, and `cards` what Scryfall said about each card.
 - Starting a set: anyone who can create public threads in the chosen channel. The bot checks the
   user's own permission there, not just its own.
 - Ending voting early: the person who started the set, or anyone with Manage Threads. It asks first.

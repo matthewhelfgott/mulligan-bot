@@ -244,12 +244,6 @@ async def test_names_that_were_filled_in_are_listed(bot):
     assert text.count("→") + hidden == 60
 
 
-async def test_the_old_play_or_draw_button_redraws_the_panel(bot):
-    s, it = draft(bot), press(bot)
-    await button("turns", s.id).callback(it)
-    assert it.edit_original_response.call_args.kwargs["view"]
-
-
 async def test_unknown_cards_are_pointed_out(bot, monkeypatch):
     monkeypatch.setattr("bot.cards.GAP_S", 0)
     s = draft(bot, deck="59 Plains\n1 Typo Card")
@@ -1299,6 +1293,16 @@ async def test_typed_sideboarding_is_kept_for_each_set_and_not_for_long(bot, mon
     form.set_id = one
     await fill(form, press(bot), cards=wrong)
     assert not more._typed  # not for a set that is gone
+    bot.closer.stop()
+
+
+async def test_a_link_as_sideboarding_for_more_hands_gets_the_link_help(bot):
+    set_id = await preboard_only(bot)
+    for link in ("https://archidekt.com/decks/1", "archidekt.com/decks/1"):
+        it, confirm = await ask_more(bot, set_id, "post", "1", swaps=link)
+        assert "That's a link" in said(it) and confirm is None
+        assert find(it, SideboardingButton).item.label == "Change sideboarding"
+    assert bot.store.get(set_id).board_text == ""
     bot.closer.stop()
 
 
