@@ -168,6 +168,11 @@ async def offer(
             mistakes = ["Postboard hands need sideboarding: ins and outs, or a list."]
         else:
             mistakes = check.postboard.problems
+            if mistakes and settled:  # accepted by an older version
+                mistakes = [
+                    "This set's postboard list isn't a full deck, and it can't be changed once "
+                    "postboard hands are posted. Start a new set with /mulligan new."
+                ]
             warnings += check.postboard.warnings
             names = [c.name for c in check.postboard.main]
             # Once postboard hands are posted, a misspelled name can't be changed.

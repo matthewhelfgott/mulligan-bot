@@ -45,7 +45,7 @@ def test_a_good_setup():
             "preboard and postboard together.",
         ),
         ({"pre": 31}, "The most is 30."),
-        ({"board": "9 Opt\n6 Duress", "post": 8}, "Sideboarding: That is only 15 cards."),
+        ({"board": "9 Opt\n6 Duress", "post": 8}, "Sideboarding: That is only 15 cards, and the main deck has 60."),
     ],
 )
 def test_problems(kw, words):
@@ -89,6 +89,7 @@ def test_counts():
         (("30", "", ""), HandCounts(30), []),
         (("6", "two", "1"), HandCounts(7, 0, 1), ["“two” can't be", "I put 0 at 6 cards"]),
         (("x", "2", "-1"), HandCounts(10, 2), ["I put 8 at 7 cards", "I put 0 at 5 cards"]),
+        (("x", "25", ""), HandCounts(8), ["“x” can't be", "too many at once"]),
         (("0", "", "0"), HandCounts(8), ["at least one hand", "I put back 8 hands at 7"]),
         (("20", "11", "0"), HandCounts(8), ["31 hands is too many", "I put back 8 hands at 7"]),
     ],

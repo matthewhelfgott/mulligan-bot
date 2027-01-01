@@ -106,5 +106,5 @@ def read_counts_or_usual(seven: str, six: str, five: str) -> tuple[HandCounts, l
     counts = HandCounts(sum(numbers), *numbers[1:])
     if problem := check_limits(counts.total):
         counts = HandCounts(DEFAULT_HANDS)
-        problems = [f"{problem} I put back {DEFAULT_HANDS} hands at 7 cards."]
+        problems.append(f"{problem} I put back {DEFAULT_HANDS} hands at 7 cards.")
     return counts, problems

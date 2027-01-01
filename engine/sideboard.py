@@ -63,18 +63,20 @@ def read_postboard(deck: Decklist, text: str) -> Postboard:
         post.main = full.main
         post.problems += full.over_limits("postboard list", "postboard list")
         return post
+    sideboard_only = not full.can_deal and full.sideboard
+    if sideboard_only or (full.can_deal and full.main_count * 2 < deck.main_count):
+        size = full.main_count + (full.sideboard_count if sideboard_only else 0)
+        post.main, post.warnings = full.main, []
+        post.problems.append(
+            f"That is only {size} card{'s' if size != 1 else ''}, and the main deck has "
+            f"{deck.main_count}. Type the cards that go out and in (-1 Card, +1 Card), or the full "
+            "postboard list. A sideboard goes in the decklist, not here."
+        )
+        return post
     if not full.can_deal:
         post.main = full.main
         post.problems.append(
             "That is neither ins and outs (-1 Card, +1 Card) nor a full postboard list."
-        )
-        return post
-    if full.main_count * 2 < deck.main_count:  # most likely the sideboard
-        post.main = full.main
-        post.problems.append(
-            f"That is only {full.main_count} cards. Type the cards that go out and in "
-            "(-1 Card, +1 Card), or the full postboard list. A sideboard goes in the decklist, "
-            "not here."
         )
         return post
     known = merge(deck.main + deck.sideboard)

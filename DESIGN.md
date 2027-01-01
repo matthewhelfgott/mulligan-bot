@@ -19,7 +19,8 @@ ran the command can see them.
 
 The sizes are on the first page because people missed that they could choose them on the panel. The
 message after it has **Add decklist**, **Back** and **Cancel**. A number that can't be used is replaced
-by its usual one, and the message then says so and has **Fix page 1** instead. Nothing else is lost.
+by its usual one, and the message then says so and has **Fix page 1** instead. If there are no hands or
+more than 30, all three boxes go back to the usual numbers.
 
 **Page 2:**
 
@@ -37,7 +38,7 @@ hands have separate buttons, since one form can't hold both. The decklist can be
 | Where in a forum | The post the command was used in, or a new post |
 | Thread name | `UW Momo v GW Offense - 2026-12-29` (Discord's limit is 100 characters). If that name is used in the channel or forum, it gets a number: `… - 2026-12-29 (2)` |
 | Preboard hands | The sizes from page 1 |
-| Postboard hands | None until there is sideboarding, then the same as preboard |
+| Postboard hands | None until there is sideboarding, then the same as preboard, or 8 if preboard has none |
 | Sideboarding | None. Either ins and outs, or a full postboard list |
 | Play / draw | Split evenly, in random order. Can be all play or all draw |
 | Voting time | 3 days |
@@ -62,7 +63,8 @@ hand counts, and the buttons **Create thread** (or **Create post** or **Post han
 - A full postboard list with less than half as many cards as the main deck is a block. It is most
   likely the sideboard, pasted in the wrong box.
 - If the decklist can't be read, the sideboarding is kept but not checked until it can.
-- At most 30 hands at a time, preboard and postboard together, and 60 in one set, to keep threads usable.
+- At most 30 hands at a time, preboard and postboard together, and 60 in one set, to keep threads
+  usable.
 - The bot has the permissions it needs in that channel. If not, **Check again** looks once more after
   someone has fixed them.
 - If the forum requires a tag on every post, one is chosen for a new post.

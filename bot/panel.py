@@ -609,12 +609,14 @@ def count_values(board: Board, counts: HandCounts) -> dict[str, object]:
 
 
 def board_values(s: MulliganSet, text: str) -> dict[str, object]:
-    """The columns for new sideboarding. Postboard starts with the same hands as preboard."""
+    """The columns for new sideboarding. Postboard starts with the same hands as preboard,
+    or the usual number if preboard has none."""
     values: dict[str, object] = {"board_text": text}
     if not text.strip():
         values |= count_values(Board.POST, HandCounts(0))
     elif not s.board_text.strip():
-        values |= count_values(Board.POST, s.pre)
+        counts = s.pre if s.pre.total else HandCounts(DEFAULT_HANDS)
+        values |= count_values(Board.POST, counts)
     return values
 
 

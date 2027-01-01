@@ -342,6 +342,21 @@ async def test_more_hands_ask_for_sideboarding_in_the_same_form_as_the_panel(bot
         assert ours == theirs
 
 
+async def test_sideboarding_without_preboard_hands_still_gives_postboard_hands(bot):
+    s = draft(bot, pre_total=0)
+    await fill(form_for("board", s), press(bot), cards=SWAPS)
+    assert bot.store.get(s.id).post == HandCounts(8)
+
+
+async def test_a_short_postboard_list_from_an_older_version_cannot_get_more_hands(bot):
+    set_id, _ = await created(bot)
+    await bot.poster.post(set_id)
+    bot.store.update(set_id, board_text="9 Plains\n6 Get Lost")
+    it, confirm = await ask_more(bot, set_id, "post", "1")
+    assert confirm is None and "Start a new set" in said(it) and "Type the cards" not in said(it)
+    bot.closer.stop()
+
+
 async def test_bad_numbers_are_refused_and_nothing_changes(bot):
     s = draft(bot)
     it = press(bot)
