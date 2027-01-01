@@ -11,8 +11,8 @@ takes votes, posts a summary, and can add more hands to the same thread.
 2. Under Installation, use the scopes `bot` and `applications.commands` with these permissions: View
    Channels, Send Messages, Create Public Threads, Send Messages in Threads, Embed Links, Read
    Message History, Manage Threads. Save, then open the install link and choose your test server.
-   Manage Threads is only for deleting a set's thread when nothing else is in it. The bot works
-   without it, but then leaves the empty thread behind.
+   Manage Threads is only for deleting a set's thread when nothing else is in it, and for working in
+   locked threads. The bot works without it, but then leaves the empty thread behind.
 3. Under Bot, copy the token. Copy `.env.example` to `.env` and put the token in it. Never share or
    commit that file.
 4. For testing, set `DEV_GUILD_ID` in `.env` so the commands only appear on that server, and at once.

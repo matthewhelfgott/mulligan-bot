@@ -464,7 +464,7 @@ class PanelButton(
             await interaction.response.edit_message(
                 content="Cancelled. Nothing was posted.", embed=None, view=None
             )
-        elif self.action in ("check", "turns"):  # "turns" was a button before it was a menu
+        elif self.action == "check":
             await refresh(interaction, s.id)
         elif self.action == "create":
             await create(interaction, s)
