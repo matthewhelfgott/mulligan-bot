@@ -21,7 +21,8 @@ from bot.permissions import may_add_hands
 from bot.resume import offer_resume
 from bot.text import BOARDS, block, plain, swap_lines
 from bot.ui import FORM_LIFE_S, Form, Pressable, reply
-from engine.deal import Board, HandCounts, check_limits, deal
+from engine.deal import Board, HandCounts, Lands, check_limits, deal
+from engine.decklist import read_decklist
 from engine.setup import Check, check_setup, describe_hours, read_counts
 from storage.store import MulliganSet
 
@@ -213,8 +214,8 @@ async def offer(
 class MoreSideboardingForm(SideboardingForm):
     """Sideboarding for the first postboard hands. `new`: the hands asked for before."""
 
-    def __init__(self, s: MulliganSet, new: HandCounts, typed: str = "") -> None:
-        super().__init__(s, typed)
+    def __init__(self, s: MulliganSet, lands: Lands, new: HandCounts, typed: str = "") -> None:
+        super().__init__(s, lands, typed)
         self.new = new
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
@@ -268,7 +269,8 @@ class SideboardingButton(
             )
             return
         typed, _ = _typed.get((interaction.user.id, s.id), ("", None))
-        await interaction.response.send_modal(MoreSideboardingForm(s, self.new, typed))
+        lands = interaction.client.cards.lands(c.name for c in read_decklist(s.deck_text).main)
+        await interaction.response.send_modal(MoreSideboardingForm(s, lands, self.new, typed))
 
 
 class DealButton(

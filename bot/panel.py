@@ -21,9 +21,9 @@ from bot.permissions import (
     needs_tag,
     usable_tags,
 )
-from bot.text import block, plain, short_list, swap_lines
+from bot.text import block, form_list, plain, swap_lines
 from bot.ui import Form, Pressable, reply
-from engine.deal import Board, Turns, deal
+from engine.deal import Board, Lands, Turns, deal
 from engine.decklist import MAX_LENGTH, read_decklist
 from engine.setup import (
     DEFAULT_HANDS,
@@ -470,7 +470,8 @@ class PanelButton(
             await create(interaction, s)
         else:
             used = used_names(interaction.client, s)
-            await interaction.response.send_modal(form_for(self.action, s, used))
+            lands = interaction.client.cards.lands(c.name for c in read_decklist(s.deck_text).main)
+            await interaction.response.send_modal(form_for(self.action, s, used, lands))
 
 
 async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
@@ -618,7 +619,7 @@ class SideboardingForm(Form, title="Sideboarding"):
     """What the panel's form and the one of Deal more hands have in common. `typed`: what to start
     with instead of the set's sideboarding."""
 
-    def __init__(self, s: MulliganSet, typed: str = "") -> None:
+    def __init__(self, s: MulliganSet, lands: Lands, typed: str = "") -> None:
         super().__init__()
         self.set_id = s.id
         self.cards = text_field(
@@ -632,7 +633,7 @@ class SideboardingForm(Form, title="Sideboarding"):
         )
         # The box comes first, because Discord only puts the cursor in it if nothing is above it.
         self.add_item(self.cards)
-        if cards := short_list(read_decklist(s.deck_text), _LIST_MAX):
+        if cards := form_list(read_decklist(s.deck_text), lands, _LIST_MAX):
             self.add_item(discord.ui.TextDisplay(cards))
 
 
@@ -683,9 +684,13 @@ class HandsForm(Form):
         )
 
 
-def form_for(action: str, s: MulliganSet, used: Container[str] = ()) -> Form:
+def form_for(
+    action: str, s: MulliganSet, used: Container[str] = (), lands: Lands | None = None
+) -> Form:
     if action == "names":
         return NamesForm(s, used)
     if action in ("pre", "post"):
         return HandsForm(s, Board(action))
-    return {"deck": DeckForm, "board": BoardForm}[action](s)
+    if action == "board":
+        return BoardForm(s, lands or {})
+    return DeckForm(s)

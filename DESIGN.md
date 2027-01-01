@@ -79,9 +79,12 @@ main deck card has the word Momo. The panel lists every name it filled in. A nam
 cards or none is an error, and nothing is posted until it is fixed. If the decklist has no sideboard,
 cards coming in need their full names.
 
-The form shows both deck names in the box's help text, and the decklist in short below the box. The box
-comes first, because Discord only puts the cursor in it if nothing is above it, and a phone's keyboard
-would cover it further down. **Deal more hands** asks for sideboarding in the same form.
+The form shows both deck names in the box's help text, and the decklist below the box: spells and lands
+in two columns, each in alphabetical order, then the sideboard in two columns. The columns are lined up
+with spaces in a code block, so long names are cut to fit on a phone. Cards that the bot doesn't know
+are with the spells. The box comes first, because Discord only puts the cursor in it if nothing is above
+it, and a phone's keyboard would cover it further down. **Deal more hands** asks for sideboarding in the
+same form.
 
 ## 2. What gets posted
 
