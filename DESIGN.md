@@ -125,14 +125,22 @@ A hand looks like this:
   one person only.
 - One vote each. Press the other button to change it. Only a change, or the same
   vote again, gets a private reply, so voting adds nothing to the thread while people talk there.
+- **Keep** on a 6- or 5-card hand opens a pop-up that asks which cards go on the bottom: 1 at 6, 2 at 5.
+  The vote only counts once that is submitted. Pressing **Keep** again shows the earlier choice, to
+  change it, and changing to **Mulligan** drops it. Like the pop-up of **Peek**, it can't be submitted
+  after a restart of the bot or after an hour. Then nothing is saved.
 - **Peek**, on each hand, shows you privately who voted what on it, in a pop-up. A private reply would
   appear at the bottom of the thread, far from an early hand. Discord adds **Submit** and **Cancel** to
   every pop-up. Here both just close it, but Submit gives an error if the bot restarted in between or
   the pop-up was open for over an hour. Discord also adds a notice that the form will be submitted to the
-  bot, so the text starts by saying that there is nothing to submit.
+  bot, so the text starts by saying that there is nothing to submit. The cards of the hand come next,
+  since the pop-up can cover it.
 - **Show everyone** puts those names on the hand itself, for the whole thread. It is for talking hands
   over, often hours after voting. While shown, new votes appear at once. **Hide votes** puts them
   away. Both work after voting ends too.
+- Both show what each person bottoms, below their name: `⬇️ Gleaming Bastion · Practiced Offense`. Where
+  the hand is shown, only the bottomed cards are named, not what is kept.
+- A list of voters that is too long stops after a whole person and says how many more there are.
 - Until someone asks, a hand only shows who has voted, not how. **Summary so far** gives the counts
   for every hand, and **Who voted what** the names, as private replies.
 - When voting ends, the bot posts only the summary. Later presses get a private "Voting has ended".
@@ -223,9 +231,17 @@ Discord messages don't render tables, so the real one will be aligned text. It a
 - Results by hand size, by play or draw, and by number of lands
 - Links to the closest hands only. Links don't work inside aligned text, and 60 of them don't fit
 - Ties reported as **Split**, and hands nobody voted on as **No votes**
+- Last, each 6- and 5-card hand that someone kept, with what people bottomed and how many made each
+  choice, most popular first and without names. It is left out if nobody chose any cards
 
-The overall totals and closest votes come first, then preboard and postboard as separate messages,
-to stay within Discord's size limits.
+> **(Pre) 07** · 5 cards
+> Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Practiced Offense · Sage of the Skies ·
+> Springleaf Drum
+> ⬇️ Gleaming Bastion · Practiced Offense (2)
+> ⬇️ Practiced Offense · Springleaf Drum (1)
+
+The overall totals and closest votes come first, then preboard, postboard and the bottomed cards as
+separate messages, to stay within Discord's size limits. The bottomed cards can take several.
 
 ## 5. Reading decklists
 
@@ -261,7 +277,7 @@ get around that.
 - User text can't mention anyone or break formatting. Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status), `batches` (seed, who asked, end
   time), `hands` (batch, board, number, size, play/draw, cards, message) and `votes` (hand, user,
-  choice, time; one per user and hand). `removals` has the IDs of deleted sets' messages until they
+  choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets' messages until they
   are gone from Discord.
 - Starting a set: anyone who can create public threads in the chosen channel. The bot checks the
   user's own permission there, not just its own.

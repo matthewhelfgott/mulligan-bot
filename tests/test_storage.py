@@ -1,7 +1,7 @@
 import pytest
 
 from storage import db
-from storage.store import Store
+from storage.store import Ballot, Store
 
 
 def test_an_older_database_is_upgraded_with_its_data(tmp_path):
@@ -25,9 +25,10 @@ def test_an_older_database_is_upgraded_with_its_data(tmp_path):
         "channel_id) VALUES (1, 1, 1, 'Deleted draft', 'B', '', 1)"
     )
     conn.execute("DELETE FROM sets WHERE id = 2")
-    assert db.migrate(conn) == 5
+    assert db.migrate(conn) == 6
     store = Store(conn)
     assert [s.deck_name for s in store.in_thread(9)] == ["A"] and store.messages_in(9) == {77}
+    assert store.ballots(1) == [Ballot(1, 5, "Ann", True, 1, ())]
     new = store.new_draft(
         guild_id=1,
         owner_id=1,
@@ -66,7 +67,7 @@ def test_an_upgrade_that_would_break_links_is_undone(tmp_path):
     db.migrate(conn)
     before = db.current_version(conn)
     (tmp_path / "0099_bad.sql").write_text(
-        "INSERT INTO votes VALUES (77, 1, 'Ann', 1, 1);", encoding="utf-8"
+        "INSERT INTO votes VALUES (77, 1, 'Ann', 1, 1, '[]');", encoding="utf-8"
     )
     with pytest.raises(RuntimeError, match="refer to nothing"):
         db.migrate(conn, tmp_path)

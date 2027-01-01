@@ -10,8 +10,8 @@ them what they do with your data.
 
 - **Sets of hands:** the decklists, sideboarding, deck names, thread name and settings that were
   entered, and the hands that were dealt.
-- **Votes:** what you voted on each hand and when, with your Discord user ID and the name you had on
-  that server.
+- **Votes:** what you voted on each hand, which cards you chose to bottom, and when, with your Discord
+  user ID and the name you had on that server.
 - **Who started a set or added hands:** their Discord user ID.
 - **Where it was posted:** the IDs of the server, channel, thread and the bot's messages.
 - **Card names** it has looked up, including anything else typed as a card, and whether each is a land.

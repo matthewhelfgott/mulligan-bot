@@ -17,7 +17,14 @@ import discord
 
 from bot.panel import set_check
 from bot.permissions import is_forum
-from bot.results import board_embed, closing_embed, closing_view, summary_embed, summary_view
+from bot.results import (
+    board_embed,
+    bottomed_embeds,
+    closing_embed,
+    closing_view,
+    summary_embed,
+    summary_view,
+)
 from bot.resume import resume_view
 from bot.text import hand_embed, intro_embed, post_list_embed, pre_list_embed
 from bot.voting import vote_view
@@ -224,6 +231,9 @@ class Poster:
             shared = len(store.in_thread(s.thread_id)) > 1
             start = store.last_message(s.id, "intro") if shared else None
             return summary_embed(s, results, lands, start), summary_view(s.id)
+        if post.kind.startswith("bottomed_"):
+            pages = bottomed_embeds(results, self.bot.store.ballots(s.id), lands)
+            return pages[int(post.kind.removeprefix("bottomed_")) - 1], None
         return board_embed(Board(post.kind.removesuffix("_results")), results), None
 
     async def _thread(self, s: MulliganSet) -> discord.Thread:
