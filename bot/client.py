@@ -11,6 +11,7 @@ from discord import app_commands
 from bot.cards import Cards
 from bot.closer import Closer
 from bot.config import Config
+from bot.help import help_embed
 from bot.more import DealButton, SideboardingButton, open_more_form
 from bot.paging import PageButton, PagePicker
 from bot.panel import ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
@@ -72,6 +73,11 @@ async def delete(interaction: discord.Interaction) -> None:
         if len(sets) > MAX_CHOICES:
             text += f" These are the {MAX_CHOICES} newest."
         await reply(interaction, text, view=choose_set_view(sets, "delete"))
+
+
+@mulligan.command(name="help", description="What the commands and buttons do")
+async def show_help(interaction: discord.Interaction) -> None:
+    await reply(interaction, None, embed=help_embed())
 
 
 class MulliganBot(discord.Client):
