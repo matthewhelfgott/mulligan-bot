@@ -11,7 +11,7 @@ from bot.poster import Poster
 from bot.results import bottomed_embeds
 from bot.voting import PeekButton, ShowVotesButton, VoteButton
 from tests.fakes import error, press, said
-from tests.test_bot import HandMessage, check_embed, fields, peeked, voting
+from tests.test_bot import HandMessage, check_embed, fields, peeked, thread_press, voting
 
 # Saved in the order dealt. On the hand, lands come first.
 CARDS = ["Opt", "Plains", "Get Lost", "Plains", "Seam Rip", "Plains", "Snow, the *Cat*"]
@@ -218,3 +218,65 @@ async def test_what_is_known_about_lands_does_not_change_the_pages(bot, hands):
     votes = bot.store.results(hands.set_id), bot.store.ballots(hands.set_id)
     one, other = (bottomed_embeds(*votes, lands) for lands in ({}, {"plains": True}))
     assert [len(p.description) for p in one] == [len(p.description) for p in other]
+
+
+async def details(bot, set_id):
+    """Everything that Full details answers, for someone who didn't vote."""
+    it = await thread_press(bot, "details", set_id, user_id=77)
+    calls = it.response.send_message.call_args_list + it.followup.send.call_args_list
+    assert all(c.kwargs["ephemeral"] for c in calls)
+    pages = [c.kwargs["embed"] for c in calls]
+    for page in pages:
+        check_embed(page)
+    return pages
+
+
+async def test_full_details_group_who_made_the_same_choice(bot, hands):
+    bot.conn.execute("UPDATE hands SET on_play = 1")
+    for user, places in ((1, (5, 4)), (2, (0, 6)), (3, (6, 1))):
+        await bottom(bot, hands, hands.five, user, *places)
+    bot.store.vote(hands.five, 4, "Old vote", True, 1)
+    bot.store.vote(hands.five, 5, "*Mull*", False, 1)
+    seven = bot.store.results(hands.set_id)[0].id
+    for user, name in ((1, "User 1"), (2, "User 2")):
+        bot.store.vote(seven, user, name, True, 1)
+    bot.closer.end(hands.set_id)
+    await bot.poster.post(hands.set_id)
+    summary = bot.channel.threads[0].messages[9]
+    assert [b.item.label for b in summary.kw["view"].children] == [
+        "Who voted what",
+        "Full details",
+        "Deal more hands",
+    ]
+    (page,) = await details(bot, hands.set_id)
+    assert page.title == "Full details"
+    parts = page.description.strip().split("\n\n")
+    assert len(parts) == 5
+    assert parts[0].endswith("\n**Keep (2):** User 1, User 2") and "⬇️" not in parts[0]
+    assert parts[1].endswith("\nNo votes")
+    message = bot.store.results(hands.set_id)[-1].message_id
+    url = f"https://discord.com/channels/99/{hands.thread}/{message}"
+    assert parts[4] == (
+        f"🟥 **[(Post) Hand 02]({url})** · 5 cards · on the play\n{LINE}\n"
+        "**Mulligan (1):** \\*Mull\\*\n"
+        "**Keep (4)**\n"
+        "**User 2, User 3**\nPlains ×2 · Get Lost · Opt · Seam Rip\n"
+        "⬇️ Plains · Snow, the \\*Cat\\*\n"
+        "**User 1**\nPlains ×3 · Get Lost · Snow, the \\*Cat\\*\n⬇️ Opt · Seam Rip\n"
+        "**Old vote**"
+    )
+
+
+async def test_full_details_of_big_hands_take_several_pages_without_losing_anyone(bot, hands):
+    bot.conn.execute("UPDATE hands SET size = 5")
+    pairs = [(a, b) for a in range(7) for b in range(a)]
+    names = [f"{i}{'x' * 40}" for i in range(7)]
+    bot.conn.execute("UPDATE hands SET cards = ?", (json.dumps(names),))
+    for r in bot.store.results(hands.set_id):
+        for user, (a, b) in enumerate(pairs):
+            bot.store.vote(r.id, user, f"Voter {user:02d}", True, 1, [names[a], names[b]])
+    pages = await details(bot, hands.set_id)
+    assert len(pages) > 5
+    text = "".join(p.description for p in pages)
+    assert all(text.count(f"Voter {user:02d}") == 5 for user in range(len(pairs)))
+    assert text.count("⬇️") == 5 * len(pairs) and "…" not in text
