@@ -140,6 +140,7 @@ def detail_embeds(
     on as many pages as it takes."""
     names = voter_names(ballots)
     voters = by_choice(ballots, names)
+    sorted_ballots = by_name(ballots, names)
     texts = []
     for r in results:
         # The parts of a hand only go on different pages if it is too long for one.
@@ -150,7 +151,7 @@ def detail_embeds(
             parts.append(f"**Mulligan ({len(mulligans)}):** {', '.join(map(plain, mulligans))}\n")
         if keeps := voters[r.id, True]:
             groups: dict[tuple[str, ...], list[str]] = defaultdict(list)
-            for b in by_name(ballots, names):
+            for b in sorted_ballots:
                 if b.hand_id == r.id and b.keep:
                     groups[b.bottom].append(plain(names[b.user_id]))
             if groups.keys() == {()}:  # a 7-card hand, or votes from before the bot asked
@@ -295,7 +296,8 @@ class ThreadButton(
             for page in voter_embeds(s, store.results(s.id), store.ballots(s.id)):
                 await reply(interaction, None, embed=page)
         elif self.action == "details":
-            results = store.results(s.id)
+            # Not hands that are still to be posted, when more are dealt after the summary.
+            results = [r for r in store.results(s.id) if r.message_id]
             lands = interaction.client.cards.lands(c for r in results for c in r.hand.cards)
             for page in detail_embeds(s, results, store.ballots(s.id), lands):
                 await reply(interaction, None, embed=page)

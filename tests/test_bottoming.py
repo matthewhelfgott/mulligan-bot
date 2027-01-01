@@ -11,7 +11,15 @@ from bot.poster import Poster
 from bot.results import bottomed_embeds
 from bot.voting import PeekButton, ShowVotesButton, VoteButton
 from tests.fakes import error, press, said
-from tests.test_bot import HandMessage, check_embed, fields, peeked, thread_press, voting
+from tests.test_bot import (
+    HandMessage,
+    ask_more,
+    check_embed,
+    fields,
+    peeked,
+    thread_press,
+    voting,
+)
 
 # Saved in the order dealt. On the hand, lands come first.
 CARDS = ["Opt", "Plains", "Get Lost", "Plains", "Seam Rip", "Plains", "Snow, the *Cat*"]
@@ -280,3 +288,15 @@ async def test_full_details_of_big_hands_take_several_pages_without_losing_anyon
     text = "".join(p.description for p in pages)
     assert all(text.count(f"Voter {user:02d}") == 5 for user in range(len(pairs)))
     assert text.count("⬇️") == 5 * len(pairs) and "…" not in text
+
+
+async def test_full_details_do_not_show_hands_before_they_are_posted(bot, hands):
+    bot.closer.end(hands.set_id)
+    await bot.poster.post(hands.set_id)
+    _, confirm = await ask_more(bot, hands.set_id, "pre", "1")
+    await confirm.callback(press(bot, channel_id=hands.thread))
+    (page,) = await details(bot, hands.set_id)
+    assert page.description.count("No votes") == 5 and "Hand 04" not in page.description
+    await bot.poster.post(hands.set_id)
+    (page,) = await details(bot, hands.set_id)
+    assert "(Pre) Hand 04" in page.description
