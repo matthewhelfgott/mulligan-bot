@@ -44,5 +44,10 @@ def hand_title(hand: Hand, opponent: str) -> str:
     )
 
 
+def short_title(hand: Hand) -> str:
+    """`(Pre) Hand 04`"""
+    return f"({hand.board.value.title()}) Hand {hand.number:02d}"
+
+
 def _cut(text: str, room: int) -> str:
     return text if len(text) <= room else text[: room - 1].rstrip() + "…"

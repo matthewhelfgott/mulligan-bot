@@ -24,6 +24,7 @@ from bot.text import (
 from bot.ui import Form, Pressable, reply
 from engine.deal import Hand, Lands, in_order
 from engine.decklist import HAND
+from engine.titles import short_title
 from storage.store import Ballot, MulliganSet
 
 log = logging.getLogger(__name__)
@@ -125,7 +126,7 @@ class BottomForm(Form):
     """Asks which cards go on the bottom. The vote only counts once this is submitted."""
 
     def __init__(self, hand_id: int, hand: Hand, lands: Lands, earlier: Sequence[str]) -> None:
-        super().__init__(title=f"Keep {_short_title(hand)}")
+        super().__init__(title=f"Keep {short_title(hand)}")
         self.hand_id, self.cards = hand_id, in_order(hand.cards, lands)
         self.wanted = HAND - hand.size
         kind = discord.RadioGroupOption if self.wanted == 1 else discord.CheckboxGroupOption
@@ -187,7 +188,7 @@ class PeekButton(
         hand = store.hand(self.hand_id)
         lands = interaction.client.cards.lands(hand.cards)
         votes = _votes_on(self.hand_id, store.ballots(s.id), lands)
-        title = f"**{_short_title(hand)}** · {hand.size} cards"
+        title = f"**{short_title(hand)}** · {hand.size} cards"
         parts = [PEEK_NOTE, f"{title}\n{cards_line(hand.cards, lands)}"]
         room = (_POP_UP_MAX - sum(map(len, parts))) // len(CHOICES)
         for keep, label in CHOICES:
@@ -326,10 +327,6 @@ def _fit(voters: list[str], room: int) -> str:
         shown -= 1
         text = "\n".join([*voters[:shown], f"…and {len(voters) - shown} more"])
     return text
-
-
-def _short_title(hand: Hand) -> str:
-    return f"({hand.board.value.title()}) Hand {hand.number:02d}"
 
 
 def voted_line(names: list[str]) -> str:

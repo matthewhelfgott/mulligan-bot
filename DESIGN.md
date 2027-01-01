@@ -204,8 +204,24 @@ messages for it. What people wrote there stays.
 
 ## 4. Summary
 
-Posted automatically when voting ends, with a **Who voted what** button. **Summary so far** shows the
-table of votes at any time.
+Posted automatically when voting ends, with the buttons **Who voted what** and **Full details**.
+**Summary so far** shows the table of votes at any time.
+
+**Full details** privately shows anyone every hand with its cards, who mulliganed, and who kept, with what
+they keep and what they bottom. It can take several messages. People who made the same choice are
+grouped, most popular first, and Keep votes without a choice come last:
+
+> 🟥 **(Pre) Hand 03** · 5 cards · on the play
+> Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Practiced Offense · Sage of the Skies ·
+> Springleaf Drum
+> **Mulligan (1):** Bob
+> **Keep (5)**
+> **Ann, Cam, Di**
+> Floodfarm Verge · Gleaming Bastion · Hallowed Fountain · Sage of the Skies · Springleaf Drum
+> ⬇️ Gleaming Bastion · Practiced Offense
+> **Eli, Flo**
+> Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Sage of the Skies
+> ⬇️ Practiced Offense · Springleaf Drum
 
 Sample:
 
