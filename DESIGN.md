@@ -211,8 +211,8 @@ Posted automatically when voting ends, with the buttons **Who voted what** and *
 **Summary so far** shows the table of votes at any time.
 
 **Full details** privately shows anyone every hand with its cards, who mulliganed, and who kept, with what
-they keep and what they bottom. It can take several messages. People who made the same choice are
-grouped, most popular first, and Keep votes without a choice come last:
+they keep and what they bottom. People who made the same choice are grouped, most popular first, and
+Keep votes without a choice come last:
 
 > 🟥 **(Pre) Hand 03** · 5 cards · on the play
 > Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Practiced Offense · Sage of the Skies ·
@@ -225,6 +225,17 @@ grouped, most popular first, and Keep votes without a choice come last:
 > **Eli, Flo**
 > Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Sage of the Skies
 > ⬇️ Practiced Offense · Springleaf Drum
+
+If that doesn't fit in one message, it has pages of three hands, with **Previous**, **Next** and a menu to
+jump. **Who voted what** works the same way, with six hands per page.
+- Short pages suit a phone, and with three hands the menu has a line for every page: Discord allows 25.
+  The sizes are in `bot/paging.py`. With smaller pages, a line covers several.
+- Each button carries the hand it leads to. So pressing twice skips nothing, people don't affect each
+  other, and the buttons work after a restart.
+- Votes never move a hand to another page. A page that is too long for one message has parts, and a hand
+  that goes on in the next part repeats its title. Postboard hands start on a new page.
+- A list of over 2,000 characters of names stops after a whole name and says how many more there are.
+- Pages show the votes as they are when opened. If the set is deleted, the next press says so.
 
 Sample:
 

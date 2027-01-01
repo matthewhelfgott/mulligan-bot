@@ -1063,24 +1063,8 @@ async def test_who_voted_what(bot):
     it = await thread_press(bot, "voters", set_id, user_id=77)
     said(it)
     first, *rest = it.response.send_message.call_args.kwargs["embed"].description.split("\n")[:4]
-    assert f"[(Pre) 01](https://discord.com/channels/{GUILD}/{thread_id}/1002)" in first
-    assert rest == ["Keep (1): User 1", "Mulligan (2): User 2 · User 3", rest[2]]
-    assert "(Pre) 02" in rest[2]
-
-
-async def test_many_names_go_on_several_pages(bot):
-    set_id, _, _ = await voting(bot)
-    results = bot.store.results(set_id)
-    for r in results:
-        for user in range(60):
-            bot.store.vote(r.id, user, "*" * 32, bool(user % 2), 1)
-    it = await thread_press(bot, "voters", set_id)
-    calls = it.response.send_message.call_args_list + it.followup.send.call_args_list
-    pages = [c.kwargs["embed"] for c in calls]
-    assert len(pages) > 1 and all(c.kwargs["ephemeral"] for c in calls)
-    for page in pages:
-        check_embed(page)
-    assert sum(p.description.count("**[(") for p in pages) == 5
+    assert f"[(Pre) Hand 01](https://discord.com/channels/{GUILD}/{thread_id}/1002)" in first
+    assert rest == ["Keep (1): User 1", "Mulligan (2): User 2 · User 3", ""]
 
 
 async def test_the_summary_adds_up(bot):
@@ -1749,6 +1733,7 @@ async def test_the_real_client_registers_everything(bot):
     assert picker_in(views[-1])
     extra = ["mull:resume:1", "mull:thread:endnow:1:9", "mull:deal:1:post:8:2:1:16:0a1b2c"]
     extra += ["mull:deal:1:post:8:2:1:16:0a1b2c:ended", "mull:swaps:1:8:2:1"]
+    extra += ["mull:page:details:prev:7:99", "mull:page:voters:next:7:1", "mull:pages:details"]
     ids = [i.custom_id for view in views for i in view.children] + extra
     for custom_id in ids:
         assert sum(bool(p.fullmatch(custom_id)) for p in patterns) == 1
