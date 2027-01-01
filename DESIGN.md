@@ -211,14 +211,17 @@ Posted automatically when voting ends, with the buttons **Who voted what** and *
 they keep and what they bottom. It can take several messages. People who made the same choice are
 grouped, most popular first, and Keep votes without a choice come last:
 
-> 🟥 **(Pre) Hand 07** · 5 cards · on the play
+> 🟥 **(Pre) Hand 03** · 5 cards · on the play
 > Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Practiced Offense · Sage of the Skies ·
 > Springleaf Drum
 > **Mulligan (1):** Bob
-> **Keep (2)**
-> **Ann, Cam**
+> **Keep (5)**
+> **Ann, Cam, Di**
 > Floodfarm Verge · Gleaming Bastion · Hallowed Fountain · Sage of the Skies · Springleaf Drum
 > ⬇️ Gleaming Bastion · Practiced Offense
+> **Eli, Flo**
+> Floodfarm Verge · Gleaming Bastion ×2 · Hallowed Fountain · Sage of the Skies
+> ⬇️ Practiced Offense · Springleaf Drum
 
 Sample:
 
