@@ -114,7 +114,9 @@ def render_next(
 async def show_next(
     interaction: discord.Interaction, s: MulliganSet, problems: list[str] | None = None
 ) -> None:
-    decks = recent_decks(interaction.client, interaction.user, int(time.time()), s.deck_name)
+    bot, decks = interaction.client, []
+    if not problems:
+        decks = recent_decks(bot, interaction.user, int(time.time()), s.deck_name)
     embed, view = render_next(s, problems or [], decks)
     await interaction.edit_original_response(content=None, embed=embed, view=view)
 
@@ -147,16 +149,20 @@ class DeckPicker(
         if s is None:
             return
         # The message may be old. The deck may be gone, or this person may not see it any more.
-        deck = find_deck(interaction.client, interaction.user, int(self.item.values[0]))
+        store, picked = interaction.client.store, int(self.item.values[0])
+        deck = find_deck(interaction.client, interaction.user, int(time.time()), picked)
         if deck is None:
             await interaction.response.defer()
             await show_next(interaction, s)
-            await reply(interaction, "That deck isn't available any more. Choose another one.")
+            await reply(interaction, "That deck isn't available any more.")
             return
         await interaction.response.send_modal(ListsForm(s, deck))
         # Discord ignores picking the same line twice. If they close the form, they need a new menu.
         try:
             await show_next(interaction, s)
+            # Discord can be slow. If they sent the form meanwhile, this has replaced the panel.
+            if (new := store.get(s.id)) and new != s and new.status == "draft":
+                await refresh(interaction, s.id)
         except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
             log.warning("Could not reset the menu of recent decks: %r", exc)
 
@@ -794,6 +800,8 @@ class ListsForm(Form):
         values = board_values(s, self.swaps.component.value)
         if self.name:
             values["deck_name"] = " ".join(self.name.component.value.split()) or s.deck_name
+            if s.deck_text.strip():  # a name they gave the thread was for the other deck
+                values["thread_name"] = None
         await save(interaction, self.set_id, deck_text=self.cards.component.value, **values)
 
 

@@ -1,9 +1,13 @@
+import asyncio
 import re
 import time
+from types import SimpleNamespace
 
 import discord
 import pytest
 
+from bot.client import MulliganBot
+from bot.config import Config
 from bot.panel import DeckPicker, NewSetForm, form_for
 from bot.recent import MAX_DECKS, RECENT_DAYS, find_deck, recent_decks
 from engine.deal import Board, Hand
@@ -108,7 +112,7 @@ def test_a_set_in_any_state_but_a_draft_counts(bot, status):
 def test_other_servers_are_left_out(bot):
     set_id = posted(bot)
     bot.conn.execute("UPDATE sets SET guild_id = ?", (GUILD + 1,))
-    assert offered(bot) == [] and find_deck(bot, press(bot).user, set_id) is None
+    assert offered(bot) == [] and find_deck(bot, press(bot).user, NOW, set_id) is None
 
 
 def test_the_same_cards_are_listed_once_as_used_last(bot):
@@ -356,3 +360,68 @@ def test_commander_and_companion_stay(bot):
     decks = recent_decks(bot, press(bot).user, NOW)
     assert [d.set_id for d in decks] == [a, b]
     assert read_decklist(decks[0].text).companion[0].name == "Lurrus"
+
+
+async def test_a_deck_that_got_too_old_since_cant_be_picked(bot):
+    old = posted(bot, days=RECENT_DAYS + 1)
+    draft_id, _ = await first_page(bot)
+    assert "isn't available" in said(await pick(bot, draft_id, old))
+
+
+async def test_a_slow_new_menu_doesnt_replace_the_panel(bot):
+    """The form is sent before Discord has replaced the menu."""
+    old = posted(bot)
+    draft_id, _ = await first_page(bot)
+    picker, it = DeckPicker(draft_id), press(bot)
+    picker.item._values = [str(old)]
+    slow, started = asyncio.Event(), asyncio.Event()
+
+    async def edit(**kwargs):
+        started.set()
+        await slow.wait()
+
+    it.edit_original_response.side_effect = edit
+    picking = asyncio.create_task(picker.callback(it))
+    await started.wait()
+    await fill(form_of(it), press(bot), name="UW Momo", cards=DECK, swaps="")
+    slow.set()
+    await picking
+    assert fields(shown(it)["embed"])["Deck"] == "60 cards + 3 sideboard"
+
+
+async def test_another_deck_drops_the_name_given_to_the_thread(bot):
+    first, other = posted(bot), posted(bot, OTHER, deck_name="Izzet")
+    draft_id, _ = await first_page(bot)
+    bot.store.edit_draft(draft_id, thread_name="Friday")
+    form = form_of(await pick(bot, draft_id, first))
+    await fill(form, press(bot), name="UW Momo", cards=DECK, swaps="")
+    assert bot.store.get(draft_id).thread_name == "Friday"
+    form = form_of(await pick(bot, draft_id, other))
+    await fill(form, press(bot), name="Izzet", cards=OTHER, swaps="")
+    assert bot.store.get(draft_id).thread_name is None
+
+
+async def test_after_a_restart_discord_py_finds_the_menu(bot, monkeypatch):
+    client = MulliganBot(Config("token"), bot.conn)
+    client.register()
+    store = client._connection._view_store
+    _, message = await first_page(bot)
+    assert menu(message["view"]) is None
+    set_id = posted(bot)
+    custom_id = "mull:recent:1:0a1b2c3d"
+    done = []
+
+    async def pressed(self, interaction):
+        done.append((self.set_id, self.item.values))
+
+    monkeypatch.setattr(DeckPicker, "pressed", pressed)
+    it = press(bot)
+    it.data = {"custom_id": custom_id, "component_type": 3, "values": [str(set_id)]}
+    raw = discord.ui.Select(custom_id=custom_id, options=[discord.SelectOption(label="x")])
+    view = discord.ui.View(timeout=None).add_item(raw)
+    monkeypatch.setattr(discord.ui.View, "from_message", lambda *a, **k: view)
+    it.message = SimpleNamespace(id=1, flags=discord.MessageFlags())
+    store.dispatch_dynamic_items(3, custom_id, it)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert done == [(1, [str(set_id)])]

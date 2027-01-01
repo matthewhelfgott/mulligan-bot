@@ -49,28 +49,33 @@ def recent_decks(
     bot: MulliganBot, member: discord.Member, now: int, name: str = ""
 ) -> list[RecentDeck]:
     """What this person can be offered: decks called `name` first, then the ones used last."""
-    since = now - RECENT_DAYS * 24 * 3600
+    wanted = _plain_name(name)
     found: dict[object, RecentDeck] = {}
     texts = set()  # reading a list is slow on a small machine, and decks are often used again
-    for used in bot.store.used_sets(member.guild.id, since):
+    for used in bot.store.used_sets(member.guild.id, _since(now)):
         # Before leaving out doubles: a deck that can't be seen must not hide one that can.
         if not _may_see(member, used) or used.set.deck_text in texts:
             continue
+        if len(found) >= MAX_DECKS and _plain_name(used.set.deck_name) != wanted:
+            continue  # it would be cut off anyway
         texts.add(used.set.deck_text)
         deck = read_decklist(used.set.deck_text)
         if offered := _offer(used, deck):
             found.setdefault(_cards(deck), offered)
-    wanted = _plain_name(name)
     decks = sorted(found.values(), key=lambda d: _plain_name(d.name) != wanted)
     return decks[:MAX_DECKS]
 
 
-def find_deck(bot: MulliganBot, member: discord.Member, set_id: int) -> RecentDeck | None:
+def find_deck(bot: MulliganBot, member: discord.Member, now: int, set_id: int) -> RecentDeck | None:
     """A deck that was picked, if it is still there and this person can still see it."""
-    used = next(iter(bot.store.used_sets(member.guild.id, 0, set_id)), None)
+    used = next(iter(bot.store.used_sets(member.guild.id, _since(now), set_id)), None)
     if used is None or not _may_see(member, used):
         return None
     return _offer(used, read_decklist(used.set.deck_text))
+
+
+def _since(now: int) -> int:
+    return now - RECENT_DAYS * 24 * 3600
 
 
 def _may_see(member: discord.Member, used: UsedSet) -> bool:

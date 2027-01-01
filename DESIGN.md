@@ -40,8 +40,9 @@ Each line has the deck's name, the matchup, who started that set if they voted i
   people who can see the channel its set is in. That is checked again when it is picked.
 - Decks with the name from page 1 come first, then the ones used last, up to Discord's limit of 25 lines.
 - The same cards are listed once, as they were used last. One different card makes another line.
-- Picking a deck opens it in a form like page 2, with its name, to check and change it. Sideboarding starts
-  empty, as it is for another matchup. Only the cards are filled in, not notes from the old paste.
+- Picking a deck opens it in a form like page 2, to check and change it. Above it is the name from page 1, or
+  the picked deck's name if it replaces a deck that was sent before. The thread then gets its default name
+  again. Sideboarding starts empty, as it is for another matchup. Only the cards are filled in, not notes from the old paste.
 - Changes are for the new set only, and nothing is saved until the form is sent. Closing it leads back to the menu.
   Discord ignores picking the same line twice, so the bot replaces the menu each time a form opens.
 - Nothing is stored for this: the decks are read from the saved sets. Deleting a set also takes its deck out of
