@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Container
 from datetime import date
+from itertools import count
 
 from engine.deal import Hand
 
@@ -11,10 +13,14 @@ NAME_MAX = 60  # a deck name, so that a hand's title stays well under Discord's 
 MARKS = {7: "🟩", 6: "🟨", 5: "🟥"}
 
 
-def thread_name(deck: str, opponent: str, day: date) -> str:
-    """`UW Momo v GW Offense - 2026-12-29`. Long deck names are cut, never the date."""
-    ending = f" - {day.isoformat()}"
-    return matchup(deck, opponent, THREAD_NAME_MAX - len(ending)) + ending
+def thread_name(deck: str, opponent: str, day: date, used: Container[str] = ()) -> str:
+    """`UW Momo v GW Offense - 2026-12-29`, with ` (2)` or higher after it if that name is used.
+    Long deck names are cut, never the ending."""
+    for number in count(1):
+        ending = f" - {day.isoformat()}" + (f" ({number})" if number > 1 else "")
+        name = matchup(deck, opponent, THREAD_NAME_MAX - len(ending)) + ending
+        if name not in used:
+            return name
 
 
 def matchup(deck: str, opponent: str, room: int) -> str:

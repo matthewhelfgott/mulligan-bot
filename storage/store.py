@@ -241,6 +241,15 @@ class Store:
         row = self.conn.execute("SELECT 1 FROM sets WHERE thread_id = ?", (thread_id,))
         return row.fetchone() is not None
 
+    def thread_names(self, channel_id: int) -> set[str]:
+        """The names given to threads in a channel or forum, also if they are still to be made."""
+        rows = self.conn.execute(
+            "SELECT thread_name FROM sets WHERE channel_id = ? AND status != 'draft' "
+            "AND thread_name IS NOT NULL",
+            (channel_id,),
+        )
+        return {row["thread_name"] for row in rows}
+
     def in_thread(self, thread_id: int) -> list[MulliganSet]:
         """The sets posted in a thread, newest first."""
         rows = self.conn.execute(
