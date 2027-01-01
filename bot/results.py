@@ -20,7 +20,6 @@ from storage.store import Ballot, HandVotes, MulliganSet
 
 MAX_CHOICES = 10
 PAGE_MAX = 4000  # of an embed's 4,096 characters
-GONE = "I don't have this set any more."
 
 
 def closing_embed() -> discord.Embed:
