@@ -614,13 +614,16 @@ class DeckForm(Form, title="Decklist"):
         await save(interaction, self.set_id, deck_text=self.cards.component.value)
 
 
-class BoardForm(Form, title="Sideboarding"):
-    def __init__(self, s: MulliganSet) -> None:
+class SideboardingForm(Form, title="Sideboarding"):
+    """What the panel's form and the one of Deal more hands have in common. `typed`: what to start
+    with instead of the set's sideboarding."""
+
+    def __init__(self, s: MulliganSet, typed: str = "") -> None:
         super().__init__()
         self.set_id = s.id
         self.cards = text_field(
             "Ins and outs, or the full postboard list",
-            s.board_text,
+            typed or s.board_text,
             long=True,
             max_length=MAX_LENGTH,
             required=False,
@@ -632,6 +635,8 @@ class BoardForm(Form, title="Sideboarding"):
         if cards := short_list(read_decklist(s.deck_text), _LIST_MAX):
             self.add_item(discord.ui.TextDisplay(cards))
 
+
+class BoardForm(SideboardingForm):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         s = await own_draft(interaction, self.set_id)
         if s is None:

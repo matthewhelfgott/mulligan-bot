@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
@@ -10,6 +11,7 @@ import discord
 
 from bot.panel import (
     NOT_LOOKED_UP,
+    SideboardingForm,
     answer_then_post,
     filled_in_text,
     text_field,
@@ -18,14 +20,26 @@ from bot.panel import (
 from bot.permissions import may_add_hands
 from bot.resume import offer_resume
 from bot.text import BOARDS, block, plain, swap_lines
-from bot.ui import Form, Pressable, reply
+from bot.ui import FORM_LIFE_S, Form, Pressable, reply
 from engine.deal import Board, HandCounts, check_limits, deal
-from engine.decklist import MAX_LENGTH
 from engine.setup import Check, check_setup, describe_hours, read_counts
-from engine.titles import matchup
 from storage.store import MulliganSet
 
 _NONE = HandCounts(0)
+# Sideboarding that was sent but not accepted yet, by user and set, and the timer that drops it.
+# The form starts with it.
+_typed: dict[tuple[int, int], tuple[str, asyncio.TimerHandle]] = {}
+
+
+def _keep_typed(user_id: int, set_id: int, text: str) -> None:
+    _drop_typed(user_id, set_id)
+    timer = asyncio.get_running_loop().call_later(FORM_LIFE_S, _drop_typed, user_id, set_id)
+    _typed[user_id, set_id] = text, timer
+
+
+def _drop_typed(user_id: int, set_id: int) -> None:
+    if kept := _typed.pop((user_id, set_id), None):
+        kept[1].cancel()
 
 
 def _lists(s: MulliganSet, board_text: str | None = None) -> Check:
@@ -53,12 +67,11 @@ async def _may_add(interaction: discord.Interaction, s: MulliganSet) -> bool:
 
 async def open_more_form(interaction: discord.Interaction, s: MulliganSet) -> None:
     if await _may_add(interaction, s):
-        has_post = Board.POST in interaction.client.store.hand_counts(s.id)
-        await interaction.response.send_modal(MoreForm(s, ask_sideboarding=not has_post))
+        await interaction.response.send_modal(MoreForm(s))
 
 
 class MoreForm(Form, title="Deal more hands"):
-    def __init__(self, s: MulliganSet, *, ask_sideboarding: bool) -> None:
+    def __init__(self, s: MulliganSet) -> None:
         super().__init__()
         self.set_id = s.id
         self.board = discord.ui.Label(
@@ -81,20 +94,6 @@ class MoreForm(Form, title="Deal more hands"):
         )
         for item in (self.board, self.total, self.six, self.five):
             self.add_item(item)
-        self.swaps = None
-        if ask_sideboarding:
-            # Five items is a form's limit, so the deck names go in the description (at most 100).
-            hint = ". Ins and outs, or the full postboard list."
-            self.swaps = text_field(
-                "Sideboarding, for postboard hands",
-                s.board_text,
-                long=True,
-                max_length=MAX_LENGTH,
-                required=False,
-                placeholder="-1 Mockingbird\n+1 Practiced Offense",
-                description=matchup(s.deck_name, s.opponent, 100 - len(hint)) + hint,
-            )
-            self.add_item(self.swaps)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         store = interaction.client.store
@@ -112,70 +111,164 @@ class MoreForm(Form, title="Deal more hands"):
         except ValueError as exc:
             await reply(interaction, str(exc))
             return
-        typed = self.swaps.component.value if self.swaps else s.board_text
-        looked_up = True
-        check = _lists(s, typed)
-        if deck := check.deck if board is Board.PRE else check.postboard:
-            await interaction.response.defer(ephemeral=True, thinking=True)
-            # As in the panel, a list that can't be used isn't looked up.
-            skip = check.deck.too_big if board is Board.PRE else not check.postboard.ok
-            names = [] if skip else [c.name for c in deck.main]
-            looked_up = await interaction.client.cards.learn(names)
-            s = store.get(s.id)  # it may have changed meanwhile
-            if s is None:
-                await reply(interaction, "I don't have this set any more.")
-                return
-            if not await _may_add(interaction, s):
-                return
-        counts = store.hand_counts(s.id)
-        already = sum(c.total for c in counts.values())
-        problems = [p] if (p := check_limits(new.total, already)) else []
-        warnings: list[str] = []
-        changes = ""
-        text = s.board_text
-        if self.swaps is None:
-            typed = text
-        if typed != text and (board is Board.PRE or board in counts):
-            warnings.append("These hands don't use the sideboarding you typed.")
-        if board is Board.POST:
-            if board not in counts:  # once postboard hands are posted, their list is settled
-                text = typed
-            check = _lists(s, text)
-            if check.postboard is None:
-                problems.append("Postboard hands need sideboarding: ins and outs, or a list.")
-            else:
-                problems += check.postboard.problems
-                warnings += check.postboard.warnings
-                names = [c.name for c in check.postboard.main]
-                # Once postboard hands are posted, a misspelled name can't be changed.
-                if board not in counts and (warning := unknown_cards(interaction.client, names)):
-                    warnings.insert(0, warning)
-                swaps = swap_lines(check.postboard.outs, check.postboard.ins)
-                changes = "\n" + block(swaps, 900) if swaps else ""
-                if check.postboard.filled_in:
-                    changes += f"\nNames I filled in:\n{filled_in_text(check.postboard, 400)}\n"
-            if not problems and text != s.board_text:
-                store.update(s.id, board_text=text)
-        if not looked_up:
-            warnings.append(NOT_LOOKED_UP)
-        if problems:
-            notes = "\n".join(f"- {plain(p)}" for p in problems)
-            await reply(interaction, f"Nothing was added.\n{notes}"[:1900])
+        if board is Board.PRE or s.board_text.strip():
+            await offer(interaction, s, board, new)
             return
-        ended = s.status == "closed"
-        if ended:
-            warnings.insert(0, "Voting has ended. This opens it again, on the earlier hands too.")
+        already = sum(c.total for c in store.hand_counts(s.id).values())
+        if problem := check_limits(new.total, already):  # before they type any sideboarding
+            await reply(interaction, f"Nothing was added.\n- {plain(problem)}")
+            return
+        # Discord can't open a form straight from another, so there is a button in between.
         view = discord.ui.View(timeout=None)
-        view.add_item(
-            DealButton(s.id, board, new, already, fingerprint(text), s.status == "closed")
-        )
-        notes = "".join(f"\n- ⚠️ {plain(w)}" for w in warnings)
+        view.add_item(SideboardingButton(s.id, new, "Add sideboarding"))
         await reply(
-            interaction,
-            f"**{BOARDS[board]}:** {new.describe()}{changes}\nThey go in this thread. Voting on "
-            f"every hand ends {describe_hours(s.vote_hours)} after they're posted.{notes}"[:1900],
-            view=view,
+            interaction, "Postboard hands need sideboarding, and this set has none yet.", view=view
         )
+
+
+async def offer(
+    interaction: discord.Interaction,
+    s: MulliganSet,
+    board: Board,
+    new: HandCounts,
+    typed: str | None = None,
+) -> None:
+    """Check everything, then show what would be dealt, with a button to confirm. `typed`: new
+    sideboarding for the set, saved if nothing is wrong."""
+    store = interaction.client.store
+    looked_up = True
+    check = _lists(s, typed)
+    if deck := check.deck if board is Board.PRE else check.postboard:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        # As in the panel, a list that can't be used isn't looked up.
+        skip = check.deck.too_big if board is Board.PRE else not check.postboard.ok
+        names = [] if skip else [c.name for c in deck.main]
+        looked_up = await interaction.client.cards.learn(names)
+        s = store.get(s.id)  # it may have changed meanwhile
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+            return
+        if not await _may_add(interaction, s):
+            return
+    counts = store.hand_counts(s.id)
+    already = sum(c.total for c in counts.values())
+    problems = [p] if (p := check_limits(new.total, already)) else []
+    warnings: list[str] = []
+    changes = ""
+    mistakes: list[str] = []
+    change = None
+    if board is Board.POST:
+        settled = board in counts  # once postboard hands are posted, their list stays as it is
+        text = s.board_text if typed is None or settled else typed
+        if typed is not None and typed != text:
+            warnings.append("These hands don't use the sideboarding you typed.")
+        check = _lists(s, text)
+        if check.postboard is None:
+            mistakes = ["Postboard hands need sideboarding: ins and outs, or a list."]
+        else:
+            mistakes = check.postboard.problems
+            warnings += check.postboard.warnings
+            names = [c.name for c in check.postboard.main]
+            # Once postboard hands are posted, a misspelled name can't be changed.
+            if not settled and (warning := unknown_cards(interaction.client, names)):
+                warnings.insert(0, warning)
+            swaps = swap_lines(check.postboard.outs, check.postboard.ins)
+            changes = "\n" + block(swaps, 900) if swaps else ""
+            if check.postboard.filled_in:
+                changes += f"\nNames I filled in:\n{filled_in_text(check.postboard, 400)}\n"
+        problems += mistakes
+        if not settled:
+            change = SideboardingButton(s.id, new, "Change sideboarding")
+        if not problems:
+            _drop_typed(interaction.user.id, s.id)
+            if text != s.board_text:
+                store.update(s.id, board_text=text)
+    else:
+        text = s.board_text
+    if not looked_up:
+        warnings.append(NOT_LOOKED_UP)
+    if problems:
+        notes = "\n".join(f"- {plain(p)}" for p in problems)
+        view = discord.ui.View(timeout=None)
+        if mistakes and change:  # other sideboarding wouldn't help with the limit
+            view.add_item(change)
+        await reply(interaction, f"Nothing was added.\n{notes}"[:1900], view=view)
+        return
+    ended = s.status == "closed"
+    if ended:
+        warnings.insert(0, "Voting has ended. This opens it again, on the earlier hands too.")
+    view = discord.ui.View(timeout=None)
+    view.add_item(DealButton(s.id, board, new, already, fingerprint(text), ended))
+    if change:
+        view.add_item(change)
+    notes = "".join(f"\n- ⚠️ {plain(w)}" for w in warnings)
+    await reply(
+        interaction,
+        f"**{BOARDS[board]}:** {new.describe()}{changes}\nThey go in this thread. Voting on "
+        f"every hand ends {describe_hours(s.vote_hours)} after they're posted.{notes}"[:1900],
+        view=view,
+    )
+
+
+class MoreSideboardingForm(SideboardingForm):
+    """Sideboarding for the first postboard hands. `new`: the hands asked for before."""
+
+    def __init__(self, s: MulliganSet, new: HandCounts, typed: str = "") -> None:
+        super().__init__(s, typed)
+        self.new = new
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        s = interaction.client.store.get(self.set_id)
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+            return
+        typed = self.cards.component.value
+        if typed.strip():
+            _keep_typed(interaction.user.id, s.id, typed)
+        else:
+            _drop_typed(interaction.user.id, s.id)
+        if await _may_add(interaction, s):
+            await offer(interaction, s, Board.POST, self.new, typed)
+
+
+class SideboardingButton(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"mull:swaps:(?P<id>[0-9]+):(?P<total>[0-9]+):(?P<six>[0-9]+):(?P<five>[0-9]+)",
+):
+    """Opens the form for sideboarding. Remembers the hands that were asked for."""
+
+    def __init__(self, set_id: int, new: HandCounts, label: str | None = None) -> None:
+        super().__init__(
+            discord.ui.Button(
+                label=label,
+                custom_id=f"mull:swaps:{set_id}:{new.total}:{new.six}:{new.five}",
+            )
+        )
+        self.set_id, self.new = set_id, new
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        new = HandCounts(int(match["total"]), int(match["six"]), int(match["five"]))
+        return cls(int(match["id"]), new, item.label)
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        store = interaction.client.store
+        s = store.get(self.set_id)
+        if s is None:
+            await reply(interaction, "I don't have this set any more.")
+            return
+        if not await _may_add(interaction, s):
+            return
+        if Board.POST in store.hand_counts(s.id):
+            await reply(
+                interaction,
+                "This set has postboard hands now, so its sideboarding can't be changed. Press "
+                "Deal more hands to add others.",
+            )
+            return
+        typed, _ = _typed.get((interaction.user.id, s.id), ("", None))
+        await interaction.response.send_modal(MoreSideboardingForm(s, self.new, typed))
 
 
 class DealButton(

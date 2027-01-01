@@ -11,11 +11,11 @@ import discord
 import pytest
 
 from bot import client as bot_client
-from bot import panel
+from bot import more, panel
 from bot import voting as voting_module
 from bot.client import MulliganBot
 from bot.config import Config
-from bot.more import MoreForm
+from bot.more import DealButton, MoreForm, MoreSideboardingForm, SideboardingButton
 from bot.panel import (
     ChannelPicker,
     NewSetForm,
@@ -32,6 +32,7 @@ from bot.poster import Poster
 from bot.results import ThreadButton, closing_view, summary_view
 from bot.resume import ResumeButton
 from bot.voting import PeekButton, ShowVotesButton, VoteButton, vote_view, voted_line
+from engine.deal import HandCounts
 from engine.sideboard import Postboard
 from tests.fakes import (
     CHANNEL,
@@ -179,17 +180,16 @@ async def test_a_long_deck_is_cut_in_the_sideboarding_form(bot):
         assert part.endswith(f" …and {total - shown * each} more, not shown")
 
 
-async def test_more_hands_names_the_matchup_where_it_asks_for_sideboarding(bot):
+async def test_more_hands_ask_for_sideboarding_in_the_same_form_as_the_panel(bot):
     s = draft(bot)
-    parts = MoreForm(s, ask_sideboarding=True).to_dict()["components"]
-    assert len(parts) == 5  # Discord's limit
-    assert parts[-1]["description"] == (
-        "UW Momo v GW Offense. Ins and outs, or the full postboard list."
-    )
-    bot.store.edit_draft(s.id, deck_name="x" * 60, opponent="y" * 60)
-    form = MoreForm(bot.store.get(s.id), ask_sideboarding=True)
-    hint = form.swaps.description
-    assert len(hint) == 100 and "… v y" in hint and hint.endswith("the full postboard list.")
+    assert len(MoreForm(s).to_dict()["components"]) == 4  # no box for sideboarding
+    mine, panels = MoreSideboardingForm(s, HandCounts(3)), form_for("board", s)
+    assert mine.title == panels.title == "Sideboarding"
+    for ours, theirs in zip(mine.children, panels.children, strict=True):
+        ours, theirs = ours.to_component_dict(), theirs.to_component_dict()
+        for part in (ours, theirs):
+            part.get("component", {}).pop("custom_id", None)  # random
+        assert ours == theirs
 
 
 async def test_bad_numbers_are_refused_and_nothing_changes(bot):
@@ -1161,18 +1161,190 @@ async def test_buttons_only_work_in_their_own_thread(bot):
 
 
 async def ask_more(bot, set_id, board, total, six="0", five="0", swaps=None, user_id=OWNER):
-    """Fill in the form. Returns the interaction, and the button to confirm with, if any."""
+    """Fill in the form, and the one for sideboarding if `swaps` is given. Returns the interaction,
+    and the button to confirm with, if any."""
     it = await thread_press(bot, "more", set_id, user_id=user_id)
     form = it.response.send_modal.call_args.args[0]
     form.board.component._values = [board]
-    values = {"total": total, "six": six, "five": five}
-    if swaps is not None:
-        values["swaps"] = swaps
     it = press(bot, user_id=user_id, channel_id=bot.store.get(set_id).thread_id)
-    await fill(form, it, **values)
+    await fill(form, it, total=total, six=six, five=five)
+    if swaps is not None:
+        it = await board_it(bot, it, swaps, user_id)
+    return it, find(it, DealButton)
+
+
+def find(it, kind):
+    """The button of this kind in the private reply, if any."""
     call = it.response.send_message.call_args or it.followup.send.call_args
     view = call.kwargs.get("view")
-    return it, view and view.children[0]
+    return next((b for b in view.children if isinstance(b, kind)), None) if view else None
+
+
+async def board_form(bot, it, user_id=OWNER):
+    """Press the reply's button for sideboarding."""
+    pressed = press(bot, user_id=user_id, channel_id=bot.channel.threads[0].id)
+    await find(it, SideboardingButton).callback(pressed)
+    return pressed.response.send_modal.call_args.args[0]
+
+
+async def board_it(bot, it, swaps, user_id=OWNER):
+    form = await board_form(bot, it, user_id)
+    sent = press(bot, user_id=user_id, channel_id=bot.channel.threads[0].id)
+    await fill(form, sent, cards=swaps)
+    return sent
+
+
+async def preboard_only(bot, **values):
+    s = draft(bot, pre_total=1, **values)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    return s.id
+
+
+async def test_a_mistake_in_the_sideboarding_keeps_the_numbers_and_the_text(bot):
+    set_id = await preboard_only(bot)
+    it, confirm = await ask_more(bot, set_id, "post", "5", six="2", five="1")
+    assert confirm is None and find(it, SideboardingButton).item.label == "Add sideboarding"
+    it = await board_it(bot, it, "-1 Opt\n+1 Seam Rip")
+    assert "Opt is not in the main deck" in said(it) and find(it, DealButton) is None
+    form = await board_form(bot, it)
+    assert form.cards.component.default == "-1 Opt\n+1 Seam Rip"
+    it = await board_it(bot, it, SWAPS)
+    assert "5 hands: 2 at 7, 2 at 6, 1 at 5" in said(it) and find(it, DealButton)
+    # Until the hands are posted, the sideboarding can still be changed.
+    assert find(it, SideboardingButton).item.label == "Change sideboarding"
+    assert (await board_form(bot, it)).cards.component.default == SWAPS
+    it = await board_it(bot, it, "-1 Plains\n+1 Seam Rip")
+    assert "-1 Plains" in said(it) and "2 at 7, 2 at 6, 1 at 5" in said(it)
+    # With sideboarding there already, there is no extra step.
+    it, confirm = await ask_more(bot, set_id, "post", "1")
+    assert confirm and "-1 Plains" in said(it)
+    bot.closer.stop()
+
+
+async def test_typed_sideboarding_is_kept_until_it_is_accepted(bot):
+    set_id = await preboard_only(bot)
+    first, _ = await ask_more(bot, set_id, "post", "30")
+    form = await board_form(bot, first)
+    bot.store.update(set_id, status="posting")
+    it = press(bot, channel_id=bot.store.get(set_id).thread_id)
+    await fill(form, it, cards=SWAPS)
+    assert "still posting" in said(it)
+    bot.store.update(set_id, status="voting")
+    assert (await board_form(bot, first)).cards.component.default == SWAPS
+    assert (await board_form(bot, first, user_id=7)).cards.component.default is None
+
+    # Others add so many hands that these don't fit any more.
+    for n in ("30", "9"):
+        _, confirm = await ask_more(bot, set_id, "pre", n, user_id=7)
+        await confirm.callback(press(bot, channel_id=bot.store.get(set_id).thread_id))
+        await bot.poster.post(set_id)
+    it = await board_it(bot, first, SWAPS)
+    assert "Nothing was added" in said(it) and find(it, SideboardingButton) is None
+    assert bot.store.get(set_id).board_text == ""
+    it, _ = await ask_more(bot, set_id, "post", "1")
+    assert (await board_form(bot, it)).cards.component.default == SWAPS
+
+    # Another's sideboarding is what a confirmation shows, so it is what its button opens.
+    other = "-1 Plains\n+1 Seam Rip"
+    await ask_more(bot, set_id, "post", "1", swaps=other, user_id=7)
+    it, _ = await ask_more(bot, set_id, "post", "1")
+    assert "-1 Plains" in said(it)
+    assert (await board_form(bot, it)).cards.component.default == other
+    it = await board_it(bot, it, "  ")
+    assert "need sideboarding" in said(it) and bot.store.get(set_id).board_text == other
+    assert (await board_form(bot, it)).cards.component.default == other
+    bot.closer.stop()
+
+
+async def test_typed_sideboarding_is_kept_for_each_set_and_not_for_long(bot, monkeypatch):
+    one, two = await preboard_only(bot), await preboard_only(bot)
+    wrong = "-1 Opt\n+1 Seam Rip"
+
+    async def send(set_id, text):
+        it = press(bot)
+        form = MoreSideboardingForm(bot.store.get(set_id), HandCounts(1))
+        await fill(form, it, cards=text)
+        return it
+
+    async def opened(set_id):
+        it = press(bot)
+        await SideboardingButton(set_id, HandCounts(1)).callback(it)
+        return it.response.send_modal.call_args.args[0].cards.component.default
+
+    await send(one, wrong)
+    await send(two, wrong + " ")
+    assert (await opened(one), await opened(two)) == (wrong, wrong + " ")
+    await send(two, " ")
+    assert (await opened(one), await opened(two)) == (wrong, None)
+    await send(two, SWAPS)
+    assert await opened(one) == wrong
+
+    monkeypatch.setattr(more, "FORM_LIFE_S", 0.01)
+    await send(one, wrong)
+    await asyncio.sleep(0.1)
+    assert await opened(one) is None and not more._typed
+    bot.store.forget_channel(CHANNEL)
+    form = MoreSideboardingForm(draft(bot), HandCounts(1))
+    form.set_id = one
+    await fill(form, press(bot), cards=wrong)
+    assert not more._typed  # not for a set that is gone
+    bot.closer.stop()
+
+
+async def test_a_full_postboard_list_can_be_given_with_more_hands(bot):
+    set_id = await preboard_only(bot, deck="56 Plains\n4 Opt\nSideboard\n4 Duress")
+    it, confirm = await ask_more(bot, set_id, "post", "1", swaps="56 Plains\n4 Duress")
+    assert confirm and "-4 Opt" in said(it) and "+4 Duress" in said(it)
+    bot.closer.stop()
+
+
+async def test_too_many_postboard_hands_are_refused_before_asking_for_sideboarding(bot):
+    set_id = await preboard_only(bot)
+    it, _ = await ask_more(bot, set_id, "post", "31")
+    assert "too many at once" in said(it) and find(it, SideboardingButton) is None
+    bot.closer.stop()
+
+
+async def test_the_set_can_change_before_the_sideboarding_is_sent(bot):
+    set_id = await preboard_only(bot)
+    thread_id = bot.store.get(set_id).thread_id
+    mine, _ = await ask_more(bot, set_id, "post", "1")
+    form = await board_form(bot, mine)
+
+    # Someone else adds sideboarding, then hands.
+    _, confirm = await ask_more(bot, set_id, "post", "2", swaps=SWAPS, user_id=7)
+    assert (await board_form(bot, mine)).cards.component.default == SWAPS
+    await confirm.callback(press(bot, user_id=7, channel_id=thread_id))
+    await bot.poster.post(set_id)
+    it = press(bot, channel_id=thread_id)
+    await find(mine, SideboardingButton).callback(it)
+    assert "can't be changed" in said(it)
+    it = press(bot, channel_id=thread_id)
+    await fill(form, it, cards="-1 Plains\n+1 Seam Rip")
+    assert "don't use the sideboarding you typed" in said(it) and "-1 Get Lost" in said(it)
+    assert find(it, DealButton) and find(it, SideboardingButton) is None
+    assert bot.store.get(set_id).board_text == SWAPS
+
+    bot.closer.end(set_id)
+    await bot.poster.post(set_id)
+    it = press(bot, channel_id=thread_id)
+    await fill(form, it, cards=SWAPS)
+    assert "Voting has ended. This opens it again" in said(it)
+
+    bot.store.forget_thread(thread_id)
+    for action in (form.on_submit, find(mine, SideboardingButton).callback):
+        it = press(bot, channel_id=thread_id)
+        await action(it)
+        assert "don't have this set" in said(it)
+    bot.closer.stop()
+
+
+async def test_the_sideboarding_button_works_after_a_restart(bot):
+    raw = SideboardingButton(12, HandCounts(5, 2, 1), "Add sideboarding").item
+    match = SideboardingButton.__discord_ui_compiled_template__.fullmatch(raw.custom_id)
+    again = await SideboardingButton.from_custom_id(None, raw, match)
+    assert (again.set_id, again.new) == (12, HandCounts(5, 2, 1))
 
 
 async def test_more_hands_continue_the_numbers_and_the_vote(bot):
@@ -1230,8 +1402,8 @@ async def test_the_first_postboard_hands_can_come_later(bot):
     await bot.poster.post(s.id)
     titles = bot.channel.threads[0].titles[5:]
     assert titles[0] == "Postboard list (60)" and "(Post) Hand 01" in titles[1]
-    form = (await thread_press(bot, "more", s.id)).response.send_modal.call_args.args[0]
-    assert form.swaps is None  # the posted list is settled
+    it, confirm = await ask_more(bot, s.id, "post", "1")
+    assert confirm and find(it, SideboardingButton) is None  # the posted list is settled
     bot.closer.stop()
 
 
@@ -1273,17 +1445,6 @@ async def test_nobody_deals_from_sideboarding_they_did_not_see(bot):
     assert len(bot.store.results(s.id)) == 1
     await second.callback(press(bot, user_id=7, channel_id=thread_id))
     assert len(bot.store.results(s.id)) == 2
-    bot.closer.stop()
-
-
-async def test_typed_sideboarding_that_is_not_used_is_mentioned(bot):
-    s = draft(bot, pre_total=1)
-    await button("create", s.id).callback(press(bot))
-    await bot.poster.post(s.id)
-    it, _ = await ask_more(bot, s.id, "pre", "1", swaps=SWAPS)
-    assert "don't use the sideboarding" in said(it)
-    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="60 Plains")
-    assert confirm is None
     bot.closer.stop()
 
 
@@ -1536,7 +1697,7 @@ async def test_the_real_client_registers_everything(bot):
     views.append(render(bot, in_forum, press(bot).user)[1])
     assert picker_in(views[-1])
     extra = ["mull:resume:1", "mull:thread:endnow:1:9", "mull:deal:1:post:8:2:1:16:0a1b2c"]
-    extra.append("mull:deal:1:post:8:2:1:16:0a1b2c:ended")
+    extra += ["mull:deal:1:post:8:2:1:16:0a1b2c:ended", "mull:swaps:1:8:2:1"]
     ids = [i.custom_id for view in views for i in view.children] + extra
     for custom_id in ids:
         assert sum(bool(p.fullmatch(custom_id)) for p in patterns) == 1
