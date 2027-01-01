@@ -1,5 +1,6 @@
 """Hands whose card names fold open, in Discord's newer message format."""
 
+import asyncio
 import json
 import time
 from types import SimpleNamespace
@@ -8,10 +9,12 @@ from unittest.mock import AsyncMock
 import aiohttp
 import discord
 import pytest
+from discord.http import handle_message_parameters
 
 from bot.cards import ASK_AGAIN_S, REFRESH_S, match_up
-from bot.hand import NO_PICTURE, inert
+from bot.hand import NO_PICTURE
 from bot.poster import Poster
+from bot.text import inert
 from bot.voting import BottomForm, PeekButton, ShowVotesButton, VoteButton, vote_view
 from tests.fakes import FakeThread, as_read, error, press, said
 from tests.test_bot import check_hand, created, voting
@@ -128,6 +131,11 @@ async def test_names_cannot_add_links_mentions_or_formatting(bot):
         await hand.press(ShowVotesButton(hand.id, show), 3)
         assert "\\[c\\](https\\://e.example)" in hand.votes and "\\*x\\*" in hand.votes
         assert "\\# \\<\\@5\\> \\<t\\:0\\:R\\> \\@everyone" in hand.votes
+    cards = ["<@5>", "https://e.example", *["Opt"] * 5]
+    bot.conn.execute("UPDATE hands SET cards = ?", (json.dumps(cards),))
+    bot.store.vote(hand.id, 4, "Bob", True, 1, cards[:2])
+    await hand.press(VoteButton(hand.id, True), 3)
+    assert "⬇️ \\<\\@5\\> · https\\://e.example" in hand.votes
     assert inert("a\nb - c #1") == "a b - c #1"
 
 
@@ -199,6 +207,39 @@ async def test_after_a_crash_hands_in_both_formats_are_recognized(bot):
     assert bot.store.get(set_id).status == "voting"
 
 
+async def test_buttons_work_through_discord_py_itself(bot, monkeypatch):
+    """It doesn't know the part that folds, and has to skip it when it reads the message."""
+    _, hand, _ = await voting(bot)
+    sent = handle_message_parameters(view=Hand(bot, hand).view).payload
+    assert sent["flags"] == 1 << 15 and not sent.get("embeds")
+    user = {"id": "1", "username": "a", "discriminator": "0", "avatar": None}
+    message = {"id": "9", "channel_id": "3", "author": user, "content": "", "embeds": []}
+    message |= {"timestamp": "2027-01-01T00:00:00+00:00", "edited_timestamp": None, "type": 0}
+    message |= {"mentions": [], "mention_roles": [], "attachments": [], "pinned": False}
+    message |= {"mention_everyone": False, "tts": False, **sent}
+    state = discord.Client(intents=discord.Intents.none())._connection
+    state._view_store.add_dynamic_items(VoteButton, PeekButton, ShowVotesButton)
+    pressed = []
+
+    async def callback(self, interaction):
+        pressed.append((type(self), self.hand_id, interaction.message.flags.components_v2))
+
+    monkeypatch.setattr("bot.ui.Pressable.callback", callback)
+    for button in sent["components"][1]["components"]:
+        press = {"id": "8", "application_id": "1", "type": 3, "token": "t", "version": 1}
+        press |= {"channel_id": "3", "channel": {"id": "3", "type": 1}, "user": user}
+        press |= {"message": message, "data": {"component_type": 2, **button}, "entitlements": []}
+        press |= {"authorizing_integration_owners": {}, "attachment_size_limit": 1}
+        it = discord.Interaction(data=press, state=state)
+        state._view_store.dispatch_view(2, button["custom_id"], it)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    kinds = [VoteButton, VoteButton, PeekButton, ShowVotesButton]
+    assert pressed == [(kind, hand, True) for kind in kinds]
+    read = discord.Message(state=state, channel=it.channel, data=message)
+    assert f"mull:vote:{hand}:keep" in [b.custom_id for b in read.components[1].children]
+
+
 # ------------------------------------------------------------------------------- the pictures
 
 
@@ -216,9 +257,12 @@ def test_the_picture_is_the_whole_card_and_the_front():
 async def test_known_cards_are_asked_about_once_more_for_their_picture(bot):
     bot.conn.execute("INSERT INTO cards (key, land, land_back, checked_at) VALUES ('opt', 0, 0, 1)")
     bot.cards._fetch = AsyncMock(side_effect=aiohttp.ClientConnectionError())
-    assert await bot.cards.learn(["Opt"])  # all that the setup needs is known
+    for _ in range(2):
+        assert await bot.cards.learn(["Opt"])  # all that the setup needs is known
+    bot.cards._fetch.assert_called_once()  # and it doesn't wait for a picture every time
     assert not await bot.cards.learn(["Opt", "Plains"])
 
+    bot.cards._pictures_from = 0
     bot.cards._fetch = AsyncMock(return_value={"not_found": [{"name": "Opt"}], "data": []})
     await bot.cards.learn(["Opt"])
     assert bot.cards.lands(["Opt"]) == {"opt": False}  # not forgotten

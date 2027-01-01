@@ -1,5 +1,5 @@
-"""Which cards are lands, and their pictures, from Scryfall. Remembered, so each card is asked about
-once. Only links to the pictures are kept: Discord gets them from there itself."""
+"""Which cards are lands, and their pictures, from Scryfall. Remembered, so a card is rarely
+asked about again. Only links to the pictures are kept: Discord gets them from there itself."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ PER_REQUEST = 75  # Scryfall's limit
 MAX_SINGLE = 15  # names looked up one by one, at most, in one go
 GAP_S = 0.5  # between requests
 ASK_AGAIN_S = 24 * 3600  # for what Scryfall didn't have: new cards and pictures appear
+PAUSE_S = 10 * 60  # after a failed lookup, before only pictures are asked for again
 REFRESH_S = 90 * 24 * 3600  # in case a picture moved
 
 
@@ -28,6 +29,7 @@ class Cards:
     def __init__(self, store: Store) -> None:
         self.store = store
         self._lock = asyncio.Lock()
+        self._pictures_from = 0.0  # when pictures may be asked for, so that nobody waits for them
 
     async def learn(self, names: Iterable[str]) -> bool:
         """Look up the cards that aren't known yet. False if Scryfall couldn't be reached, unless
@@ -41,6 +43,9 @@ class Cards:
                 for key, name in by_key.items()
                 if key not in known or _ask_again(known[key], now)
             }
+            needed = [key for key in ask if key not in known or not _types_known(known[key])]
+            if not needed and time.monotonic() < self._pictures_from:
+                return True
             try:
                 for i in range(0, len(ask), PER_REQUEST):
                     if i:
@@ -54,7 +59,8 @@ class Cards:
                     self.store.save_cards(cards, now)
             except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError) as exc:
                 log.warning("Scryfall lookup failed: %r", exc)
-                return all(key in known and _types_known(known[key]) for key in ask)
+                self._pictures_from = time.monotonic() + PAUSE_S
+                return not needed
         return True
 
     async def _fetch(self, names: Iterable[str]) -> dict:

@@ -7,13 +7,12 @@ bot. It needs Discord's newer message format, which can't be mixed with embeds.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TypeVar
 
 import discord
 
-from bot.text import COLORS, cut_name
+from bot.text import COLORS, cut_name, inert
 from engine.deal import Hand, Lands, in_order
 from engine.decklist import card_key
 from engine.titles import hand_title
@@ -23,13 +22,6 @@ T = TypeVar("T")
 
 NO_PICTURE = "I don't have a picture of this card."
 _COLLAPSIBLE, _GALLERY, _TEXT = 24, 12, 10  # Discord's numbers for components
-_MARKDOWN = re.compile(r"([\\*_~`|<>\[\]@:]|^[#+-])")
-
-
-def inert(text: str) -> str:
-    """Names that people chose, shown as they are. More than `plain`: in this format, mentions,
-    times and links in them would work too."""
-    return _MARKDOWN.sub(r"\\\1", " ".join(text.split()))
 
 
 class HandView(discord.ui.LayoutView):
@@ -49,7 +41,7 @@ class HandView(discord.ui.LayoutView):
         self.pictures, self.folds = pictures, folds
         parts = [f"**{inert(hand_title(hand, opponent))}**", votes]
         if not folds:
-            parts.insert(1, "\n".join(f"- {inert(name)}" for name in self.names))
+            parts.insert(1, "\n".join(f"- {inert(cut_name(name))}" for name in self.names))
         texts = [discord.ui.TextDisplay(part) for part in parts]
         self.add_item(discord.ui.Container(*texts, accent_color=COLORS[hand.size]))
         self.add_item(discord.ui.ActionRow(*buttons))

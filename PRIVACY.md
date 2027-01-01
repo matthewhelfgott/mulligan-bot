@@ -15,7 +15,8 @@ them what they do with your data.
 - **Who started a set or added hands:** their Discord user ID.
 - **Where it was posted:** the IDs of the server, channel, thread and the bot's messages.
 - **Card names** it has looked up, including anything else typed as a card, whether each is a land,
-  and a link to its picture. These stay after a set is deleted, but aren't linked to a person, set or server.
+  and a link to its picture. These stay after a set is deleted, but aren't linked to
+  a person, set or server.
 
 The bot doesn't store what people write in the channels. It also keeps technical logs of errors, which
 can include some of the details above. Older logs are replaced over time.

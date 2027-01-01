@@ -149,8 +149,8 @@ A hand looks like this:
 ### Voting
 
 - Pressing **Keep** or **Mulligan** saves your vote and adds your name under the hand: `Voted (2):
-  Ann, Bob`. It says `Voted (0)` from the start, so that the first vote moves the page less. That is how you see which hands you have done. Discord can't mark a button for
-  one person only.
+  Ann, Bob`. That is how you see which hands you have done. Discord can't mark a button for
+  one person only. It says `Voted (0)` from the start, so that the first vote moves the page less.
 - One vote each. Press the other button to change it. Only a change, or the same
   vote again, gets a private reply, so voting adds nothing to the thread while people talk there.
 - **Keep** on a 6- or 5-card hand opens a pop-up that asks which cards go on the bottom: 1 at 6, 2 at 5.

@@ -14,13 +14,14 @@ from weakref import WeakValueDictionary
 import aiohttp
 import discord
 
-from bot.hand import HandView, inert, show
+from bot.hand import HandView, show
 from bot.text import (
     bottom_line,
     by_choice,
     by_name,
     cards_line,
     cut_name,
+    inert,
     voter_names,
 )
 from bot.ui import Form, Pressable, reply
