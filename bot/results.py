@@ -241,6 +241,11 @@ def _name(r: HandResult | HandVotes) -> str:
     return f"({r.hand.board.value.title()}) {r.hand.number:02d}"
 
 
+def _posted(results: Iterable[HandVotes]) -> list[HandVotes]:
+    """Without hands that are still to be posted, when more are dealt."""
+    return [r for r in results if r.message_id]
+
+
 def _heading(r: HandVotes, name: str) -> str:
     turn = "play" if r.hand.on_play else "draw"
     return f"{MARKS[r.hand.size]} **{name}** · {r.hand.size} cards · on the {turn}\n"
@@ -293,11 +298,10 @@ class ThreadButton(
         elif self.action == "summary":
             await reply(interaction, None, embed=so_far_embed(store.results(s.id)))
         elif self.action == "voters":
-            for page in voter_embeds(s, store.results(s.id), store.ballots(s.id)):
+            for page in voter_embeds(s, _posted(store.results(s.id)), store.ballots(s.id)):
                 await reply(interaction, None, embed=page)
         elif self.action == "details":
-            # Not hands that are still to be posted, when more are dealt after the summary.
-            results = [r for r in store.results(s.id) if r.message_id]
+            results = _posted(store.results(s.id))
             lands = interaction.client.cards.lands(c for r in results for c in r.hand.cards)
             for page in detail_embeds(s, results, store.ballots(s.id), lands):
                 await reply(interaction, None, embed=page)

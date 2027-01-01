@@ -228,9 +228,9 @@ async def test_what_is_known_about_lands_does_not_change_the_pages(bot, hands):
     assert [len(p.description) for p in one] == [len(p.description) for p in other]
 
 
-async def details(bot, set_id):
+async def details(bot, set_id, action="details"):
     """Everything that Full details answers, for someone who didn't vote."""
-    it = await thread_press(bot, "details", set_id, user_id=77)
+    it = await thread_press(bot, action, set_id, user_id=77)
     calls = it.response.send_message.call_args_list + it.followup.send.call_args_list
     assert all(c.kwargs["ephemeral"] for c in calls)
     pages = [c.kwargs["embed"] for c in calls]
@@ -290,13 +290,14 @@ async def test_full_details_of_big_hands_take_several_pages_without_losing_anyon
     assert text.count("⬇️") == 5 * len(pairs) and "…" not in text
 
 
-async def test_full_details_do_not_show_hands_before_they_are_posted(bot, hands):
+@pytest.mark.parametrize("action", ["details", "voters"])
+async def test_hands_are_not_listed_before_they_are_posted(bot, hands, action):
     bot.closer.end(hands.set_id)
     await bot.poster.post(hands.set_id)
     _, confirm = await ask_more(bot, hands.set_id, "pre", "1")
     await confirm.callback(press(bot, channel_id=hands.thread))
-    (page,) = await details(bot, hands.set_id)
-    assert page.description.count("No votes") == 5 and "Hand 04" not in page.description
+    (page,) = await details(bot, hands.set_id, action)
+    assert page.description.count("No votes") == 5 and "/None" not in page.description
     await bot.poster.post(hands.set_id)
-    (page,) = await details(bot, hands.set_id)
-    assert "(Pre) Hand 04" in page.description
+    (page,) = await details(bot, hands.set_id, action)
+    assert page.description.count("No votes") == 6 and "/None" not in page.description
