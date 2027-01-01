@@ -71,7 +71,7 @@ def _columns(title: str, cards: Sequence[CardLine], lands: Lands, room: int) -> 
         half = (len(cards) + 1) // 2
         sides = [cards[:half], cards[half:]]
     width = (FORM_LINE - 2) // 2
-    left, right = ([_cut(f"{c.quantity} {c.name}", width) for c in side] for side in sides)
+    left, right = ([cut(f"{c.quantity} {c.name}", width) for c in side] for side in sides)
     if heads:
         left, right = [heads[0], *left], [heads[1], *right]
     lines = [f"{a:<{width}}  {b}".rstrip() for a, b in zip_longest(left, right, fillvalue="")]
@@ -81,7 +81,7 @@ def _columns(title: str, cards: Sequence[CardLine], lands: Lands, room: int) -> 
     return text
 
 
-def _cut(text: str, room: int) -> str:
+def cut(text: str, room: int) -> str:
     return text if len(text) <= room else text[: room - 1].rstrip() + "…"
 
 
@@ -127,7 +127,7 @@ def swap_lines(outs: Iterable[CardLine], ins: Iterable[CardLine]) -> str:
 
 
 def cut_name(name: str) -> str:
-    return _cut(name, CARD_NAME_MAX)
+    return cut(name, CARD_NAME_MAX)
 
 
 def cards_line(cards: Iterable[str], lands: Lands) -> str:

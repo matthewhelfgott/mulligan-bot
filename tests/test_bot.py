@@ -1891,7 +1891,12 @@ async def test_the_real_client_registers_everything(bot):
     in_forum = draft(bot, channel_id=bot.forum.id)
     views.append(render(bot, in_forum, press(bot).user)[1])
     assert picker_in(views[-1])
-    extra = ["mull:resume:1", "mull:thread:endnow:1:9", "mull:deal:1:post:8:2:1:16:0a1b2c"]
+    extra = [
+        "mull:recent:1:0a1b2c3d",
+        "mull:resume:1",
+        "mull:thread:endnow:1:9",
+        "mull:deal:1:post:8:2:1:16:0a1b2c",
+    ]
     extra += ["mull:deal:1:post:8:2:1:16:0a1b2c:ended", "mull:swaps:1:8:2:1"]
     extra += ["mull:page:details:prev:7:99", "mull:page:voters:next:7:1", "mull:pages:details"]
     ids = [i.custom_id for view in views for i in view.children] + extra

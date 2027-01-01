@@ -17,6 +17,8 @@ ran the command can see them.
 | Opposing deck's name | e.g. `GW Offense` |
 | Hands at 7, at 6 and at 5 cards | Three boxes, filled in with 8, 0 and 0. Used for preboard, and again for postboard if there is sideboarding |
 
+The message after it also has a menu, **Use a recent deck**, if there are any: see below.
+
 The sizes are on the first page because people missed that they could choose them on the panel. The
 message after it has **Add decklist**, **Back** and **Cancel**. A number that can't be used is replaced
 by its usual one, and the message then says so and has **Fix page 1** instead. If there are no hands or
@@ -29,7 +31,25 @@ more than 30, all three boxes go back to the usual numbers.
 | Decklist | Pasted text. Include the sideboard if there is one |
 | Sideboarding | Optional. Either ins and outs, or a full postboard list |
 
-**The setup panel** then shows everything, with a button to change each part. Preboard and postboard
+### Recent decks
+
+The menu lists decks from the server's sets, so that a list doesn't have to be pasted for every matchup.
+Each line has the deck's name, the matchup, who started that set if they voted in it, and the date.
+
+- A deck is offered for 30 days after its last hands were dealt (`RECENT_DAYS` in `bot/recent.py`), and only to
+  people who can see the channel its set is in. That is checked again when it is picked.
+- Decks with the name from page 1 come first, then the ones used last, up to Discord's limit of 25 lines.
+- The same cards are listed once, as they were used last. One different card makes another line.
+- Picking a deck opens it in a form like page 2, with its name, to check and change it. Sideboarding starts
+  empty, as it is for another matchup. Only the cards are filled in, not notes from the old paste.
+- Changes are for the new set only, and nothing is saved until the form is sent. Closing it leads back to the menu.
+  Discord ignores picking the same line twice, so the bot replaces the menu each time a form opens.
+- Nothing is stored for this: the decks are read from the saved sets. Deleting a set also takes its deck out of
+  the menu, unless another set has the same cards.
+
+### The panel
+
+**The setup panel** shows everything after page 2, with a button to change each part. Preboard and postboard
 hands have separate buttons, since one form can't hold both. The decklist can be corrected here too.
 
 | Setting | Default |
@@ -47,7 +67,9 @@ For hand sizes, the user enters how many at 7, at 6 and at 5 cards, and the pane
 `8 hands: 5 at 7, 2 at 6, 1 at 5`.
 
 **Nothing is posted until the user confirms.** The panel ends with the channel, thread name and
-hand counts, and the buttons **Create thread** (or **Create post** or **Post hands**) and **Cancel**.
+hand counts, and the buttons **Create thread** (or **Create post** or **Post hands**), **Back** and **Cancel**.
+**Back** leads to the message with the recent decks. What was typed stays, and **Overview** there returns to the
+panel.
 
 ### Checks before Create is allowed
 - The list was read, and any skipped lines are shown.
