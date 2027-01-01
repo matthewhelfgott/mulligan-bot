@@ -181,7 +181,9 @@ def _apply(
         main[key] = CardLine((have.quantity if have else 0) + card.quantity, name)
 
     if asked_in != asked_out:
-        post.problems.append(f"{asked_in} cards in but {asked_out} out.")
+        post.problems.append(
+            f"{asked_in} card{'s' if asked_in != 1 else ''} in but {asked_out} out."
+        )
     if not side and ins:
         post.warnings.append(_UNCHECKED)
     post.main = [c for c in main.values() if c.quantity]

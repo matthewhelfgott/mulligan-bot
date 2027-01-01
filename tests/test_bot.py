@@ -11,7 +11,7 @@ import discord
 import pytest
 
 from bot import client as bot_client
-from bot import panel
+from bot import more, panel
 from bot import voting as voting_module
 from bot.client import MulliganBot
 from bot.config import Config
@@ -1254,6 +1254,41 @@ async def test_typed_sideboarding_is_kept_until_it_is_accepted(bot):
     it = await board_it(bot, it, "  ")
     assert "need sideboarding" in said(it) and bot.store.get(set_id).board_text == other
     assert (await board_form(bot, it)).cards.component.default == other
+    bot.closer.stop()
+
+
+async def test_typed_sideboarding_is_kept_for_each_set_and_not_for_long(bot, monkeypatch):
+    one, two = await preboard_only(bot), await preboard_only(bot)
+    wrong = "-1 Opt\n+1 Seam Rip"
+
+    async def send(set_id, text):
+        it = press(bot)
+        form = MoreSideboardingForm(bot.store.get(set_id), HandCounts(1))
+        await fill(form, it, cards=text)
+        return it
+
+    async def opened(set_id):
+        it = press(bot)
+        await SideboardingButton(set_id, HandCounts(1)).callback(it)
+        return it.response.send_modal.call_args.args[0].cards.component.default
+
+    await send(one, wrong)
+    await send(two, wrong + " ")
+    assert (await opened(one), await opened(two)) == (wrong, wrong + " ")
+    await send(two, " ")
+    assert (await opened(one), await opened(two)) == (wrong, None)
+    await send(two, SWAPS)
+    assert await opened(one) == wrong
+
+    monkeypatch.setattr(more, "FORM_LIFE_S", 0.01)
+    await send(one, wrong)
+    await asyncio.sleep(0.1)
+    assert await opened(one) is None and not more._typed
+    bot.store.forget_channel(CHANNEL)
+    form = MoreSideboardingForm(draft(bot), HandCounts(1))
+    form.set_id = one
+    await fill(form, press(bot), cards=wrong)
+    assert not more._typed  # not for a set that is gone
     bot.closer.stop()
 
 

@@ -52,6 +52,8 @@ def test_the_preboard_deck_is_not_changed():
         ("-1 Seam Rip\n+1 Get Lost", "Seam Rip is in the sideboard, not the main deck."),
         ("-1 Get Lost\n+1 Opt", "Opt is not in the sideboard."),
         ("-1 Get Lost\n+2 Seam Rip", "2 cards in but 1 out."),
+        ("-2 Plains\n+1 Seam Rip", "1 card in but 2 out."),
+        ("-1 Get Lost", "0 cards in but 1 out."),
         ("In:", "There are no cards in or out."),
         ("-1 Get Lost\n+1 Seam Rip\nmaybe Opt?", "Not understood: maybe Opt?."),
         (

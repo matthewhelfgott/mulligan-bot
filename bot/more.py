@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
@@ -19,14 +20,26 @@ from bot.panel import (
 from bot.permissions import may_add_hands
 from bot.resume import offer_resume
 from bot.text import BOARDS, block, plain, swap_lines
-from bot.ui import Form, Pressable, reply
+from bot.ui import FORM_LIFE_S, Form, Pressable, reply
 from engine.deal import Board, HandCounts, check_limits, deal
 from engine.setup import Check, check_setup, describe_hours, read_counts
 from storage.store import MulliganSet
 
 _NONE = HandCounts(0)
-# Sideboarding that was sent but not accepted yet, by user, with its set. The form starts with it.
-_typed: dict[int, tuple[int, str]] = {}
+# Sideboarding that was sent but not accepted yet, by user and set, and the timer that drops it.
+# The form starts with it.
+_typed: dict[tuple[int, int], tuple[str, asyncio.TimerHandle]] = {}
+
+
+def _keep_typed(user_id: int, set_id: int, text: str) -> None:
+    _drop_typed(user_id, set_id)
+    timer = asyncio.get_running_loop().call_later(FORM_LIFE_S, _drop_typed, user_id, set_id)
+    _typed[user_id, set_id] = text, timer
+
+
+def _drop_typed(user_id: int, set_id: int) -> None:
+    if kept := _typed.pop((user_id, set_id), None):
+        kept[1].cancel()
 
 
 def _lists(s: MulliganSet, board_text: str | None = None) -> Check:
@@ -167,7 +180,7 @@ async def offer(
         if not settled:
             change = SideboardingButton(s.id, new, "Change sideboarding")
         if not problems:
-            _typed.pop(interaction.user.id, None)
+            _drop_typed(interaction.user.id, s.id)
             if text != s.board_text:
                 store.update(s.id, board_text=text)
     else:
@@ -177,7 +190,7 @@ async def offer(
     if problems:
         notes = "\n".join(f"- {plain(p)}" for p in problems)
         view = discord.ui.View(timeout=None)
-        if mistakes and change:
+        if mistakes and change:  # other sideboarding wouldn't help with the limit
             view.add_item(change)
         await reply(interaction, f"Nothing was added.\n{notes}"[:1900], view=view)
         return
@@ -205,15 +218,16 @@ class MoreSideboardingForm(SideboardingForm):
         self.new = new
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        typed = self.cards.component.value
-        if typed.strip():
-            _typed[interaction.user.id] = self.set_id, typed
-        else:
-            _typed.pop(interaction.user.id, None)
         s = interaction.client.store.get(self.set_id)
         if s is None:
             await reply(interaction, "I don't have this set any more.")
-        elif await _may_add(interaction, s):
+            return
+        typed = self.cards.component.value
+        if typed.strip():
+            _keep_typed(interaction.user.id, s.id, typed)
+        else:
+            _drop_typed(interaction.user.id, s.id)
+        if await _may_add(interaction, s):
             await offer(interaction, s, Board.POST, self.new, typed)
 
 
@@ -253,9 +267,8 @@ class SideboardingButton(
                 "Deal more hands to add others.",
             )
             return
-        set_id, typed = _typed.get(interaction.user.id, (None, ""))
-        form = MoreSideboardingForm(s, self.new, typed if set_id == s.id else "")
-        await interaction.response.send_modal(form)
+        typed, _ = _typed.get((interaction.user.id, s.id), ("", None))
+        await interaction.response.send_modal(MoreSideboardingForm(s, self.new, typed))
 
 
 class DealButton(
