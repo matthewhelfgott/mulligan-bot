@@ -193,12 +193,26 @@ async def test_changes_while_someone_is_paging(bot, big):
     assert pages.where == "(Post) Hands 01–02 · Page 3 of 3"
 
 
-async def test_a_deleted_set_says_so_on_the_page_itself(bot, big):
+async def test_next_shows_a_hand_that_was_added_to_the_same_page(bot, big):
+    hands = bot.store.results(big.set_id)
+    bot.conn.execute("UPDATE posts SET message_id = NULL WHERE hand_id = ?", (hands[2].id,))
     pages = await Pages.open(bot, big.set_id)
+    assert pages.hands == ["(Pre) Hand 01", "(Pre) Hand 02"]
+    bot.conn.execute("UPDATE posts SET message_id = 5 WHERE hand_id = ?", (hands[2].id,))
+    await pages.next()
+    assert pages.where == "(Pre) Hands 01–03 · Page 1 of 2" and len(pages.hands) == 3
+    await pages.next()
+    assert pages.where == "(Post) Hands 01–02 · Page 2 of 2"
+
+
+async def test_a_deleted_set_says_so_on_the_page_itself(bot, big):
+    pages, other = await Pages.open(bot, big.set_id), await Pages.open(bot, big.set_id)
     bot.store.delete_set(big.set_id)
     await pages.next()
-    assert pages.content == "I don't have this set any more."
-    assert pages.embed is None and pages.view is None
+    await other.jump("(Post) Hands 01–02")
+    for page in (pages, other):
+        assert page.content == "I don't have this set any more."
+        assert page.embed is None and page.view is None
 
 
 async def test_pages_do_not_open_in_another_thread(bot, big):
@@ -231,8 +245,11 @@ async def test_a_long_page_has_parts_and_keeps_its_hands(bot, big):
         bot.store.vote(hand.id, user, f"Voter {user}", False, 2)
     await pages.press(PageButton("details", "prev", hand.id, 7))
     assert pages.where == "(Pre) Hands 01–03 · Page 1 of 2"
-    await pages.press(PageButton("details", "next", hand.id, 7))
+    third = bot.store.results(big.set_id)[2].id
+    await pages.press(PageButton("details", "next", third, 7))  # from the last part
     assert pages.where == "(Post) Hands 01–02 · Page 2 of 2"
+    await pages.press(PageButton("details", "next", hand.id, 1))  # the other hands weren't seen
+    assert pages.where == "(Pre) Hands 01–03 · Page 1 of 2" and len(pages.hands) == 3
 
 
 async def test_people_with_the_same_name_are_told_apart_on_every_page(bot, big):

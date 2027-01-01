@@ -79,7 +79,8 @@ def _page(
     groups = _groups(results, HANDS_PER_PAGE[kind])
     at = next((i for i, g in enumerate(groups) if hand_id in [r.id for r in g]), 0)
     parts = parts_of(at)
-    if way == "next" and part >= len(parts) and at + 1 < len(groups):
+    seen_all = part >= len(parts) and hand_id == groups[at][-1].id
+    if way == "next" and seen_all and at + 1 < len(groups):
         at, part = at + 1, 1
         parts = parts_of(at)
     elif way == "prev" and part == 1 and at > 0:
@@ -96,9 +97,12 @@ def _page(
 
     first = at == 0 and part == 1
     last = at + 1 == len(groups) and part == len(parts)
+    # On the last part, Next carries the last hand. If that isn't the last one any more when it's
+    # pressed, or the page has fewer parts, the page is shown again with what was missed.
+    end = group[-1] if part == len(parts) else group[0]
     view = discord.ui.View(timeout=None)
-    for direction, at_the_end in (("prev", first), ("next", last)):
-        button = PageButton(kind, direction, group[0].id, part)
+    for direction, hand, at_the_end in (("prev", group[0], first), ("next", end, last)):
+        button = PageButton(kind, direction, hand.id, part)
         button.item.disabled = at_the_end
         view.add_item(button)
     if len(groups) > 1:
@@ -254,7 +258,7 @@ class PageButton(
     discord.ui.DynamicItem[discord.ui.Button],
     template=r"mull:page:(?P<kind>[a-z]+):(?P<way>prev|next):(?P<hand>[0-9]+):(?P<part>[0-9]+)",
 ):
-    """Leads to the page before or after the one it is on, which is known by its first hand."""
+    """Leads to the page before or after the one it is on, which is known by one of its hands."""
 
     def __init__(self, kind: str, way: str, hand_id: int, part: int) -> None:
         super().__init__(
