@@ -12,6 +12,7 @@ from bot.cards import Cards
 from bot.closer import Closer
 from bot.config import Config
 from bot.more import DealButton, SideboardingButton, open_more_form
+from bot.paging import PageButton, PagePicker
 from bot.panel import ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
 from bot.poster import Poster
 from bot.remover import Remover
@@ -108,6 +109,8 @@ class MulliganBot(discord.Client):
             ThreadButton,
             DealButton,
             SideboardingButton,
+            PageButton,
+            PagePicker,
         )
 
     async def setup_hook(self) -> None:

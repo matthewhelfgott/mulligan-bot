@@ -2,34 +2,24 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 import discord
 
 from bot.more import open_more_form
+from bot.paging import GONE, open_pages
 from bot.resume import offer_resume
-from bot.text import (
-    BOARDS,
-    block,
-    bottom_line,
-    by_choice,
-    by_name,
-    cards_line,
-    plain,
-    voter_names,
-)
+from bot.text import BOARDS, block, bottom_line, cards_line, plain
 from bot.ui import Pressable, reply
 from engine.deal import Board, Lands, land_count
 from engine.decklist import HAND
 from engine.tally import HandResult, Totals, summarize
-from engine.titles import MARKS, short_title
 from storage.store import Ballot, HandVotes, MulliganSet
 
 MAX_CHOICES = 10
 PAGE_MAX = 4000  # of an embed's 4,096 characters
-GONE = "I don't have this set any more."
 
 
 def closing_embed() -> discord.Embed:
@@ -117,65 +107,6 @@ def so_far_embed(results: Sequence[HandVotes]) -> discord.Embed:
     return discord.Embed(title="Summary so far", description="\n".join(parts))
 
 
-def voter_embeds(
-    s: MulliganSet, results: Sequence[HandVotes], ballots: Sequence[Ballot]
-) -> list[discord.Embed]:
-    """Every hand with who kept and who mulliganed, on as many pages as it takes."""
-    names = by_choice(ballots, voter_names(ballots))
-    texts = []
-    for r in results:
-        text = _heading(r, _link(s, r))
-        for keep, label in ((True, "Keep"), (False, "Mulligan")):
-            if voters := names[r.id, keep]:
-                text += f"{label} ({len(voters)}): {' · '.join(map(plain, voters))}\n"
-        if not r.votes.total:
-            text += "No votes\n"
-        texts.append(text)
-    return _pages("Who voted what", texts)
-
-
-def detail_embeds(
-    s: MulliganSet, results: Sequence[HandVotes], ballots: Sequence[Ballot], lands: Lands
-) -> list[discord.Embed]:
-    """Every hand with its cards, who mulliganed, and who kept with which cards kept and bottomed,
-    on as many pages as it takes."""
-    names = voter_names(ballots)
-    voters = by_choice(ballots, names)
-    sorted_ballots = by_name(ballots, names)
-    texts = []
-    for r in results:
-        # The parts of a hand only go on different pages if it is too long for one.
-        parts = [
-            f"{_heading(r, _link(s, r, short_title(r.hand)))}{cards_line(r.hand.cards, lands)}\n"
-        ]
-        if mulligans := voters[r.id, False]:
-            parts.append(f"**Mulligan ({len(mulligans)}):** {', '.join(map(plain, mulligans))}\n")
-        if keeps := voters[r.id, True]:
-            groups: dict[tuple[str, ...], list[str]] = defaultdict(list)
-            for b in sorted_ballots:
-                if b.hand_id == r.id and b.keep:
-                    groups[b.bottom].append(plain(names[b.user_id]))
-            if groups.keys() == {()}:  # a 7-card hand, or votes from before the bot asked
-                parts.append(f"**Keep ({len(keeps)}):** {', '.join(map(plain, keeps))}\n")
-            else:
-                parts.append(f"**Keep ({len(keeps)})**\n")
-                # The most popular first, then by name. Last, whoever didn't choose any cards.
-                for cards, who in sorted(
-                    groups.items(), key=lambda g: (not g[0], -len(g[1]), g[0])
-                ):
-                    text = f"**{', '.join(who)}**\n"
-                    if cards:
-                        kept = (Counter(r.hand.cards) - Counter(cards)).elements()
-                        text += f"{cards_line(kept, lands)}\n{bottom_line(cards, lands)}\n"
-                    parts.append(text)
-        if not r.votes.total:
-            parts.append("No votes\n")
-        parts[-1] += "\n"
-        whole = "".join(parts)
-        texts += [whole] if len(whole) <= PAGE_MAX else parts
-    return _pages("Full details", texts)
-
-
 def bottomed_embeds(
     results: Sequence[HandVotes], ballots: Sequence[Ballot], lands: Lands
 ) -> list[discord.Embed]:
@@ -242,19 +173,9 @@ def _name(r: HandResult | HandVotes) -> str:
     return f"({r.hand.board.value.title()}) {r.hand.number:02d}"
 
 
-def _posted(results: Iterable[HandVotes]) -> list[HandVotes]:
-    """Without hands that are still to be posted, when more are dealt."""
-    return [r for r in results if r.message_id]
-
-
-def _heading(r: HandVotes, name: str) -> str:
-    turn = "play" if r.hand.on_play else "draw"
-    return f"{MARKS[r.hand.size]} **{name}** · {r.hand.size} cards · on the {turn}\n"
-
-
-def _link(s: MulliganSet, r: HandVotes, name: str | None = None) -> str:
+def _link(s: MulliganSet, r: HandVotes) -> str:
     url = f"https://discord.com/channels/{s.guild_id}/{s.thread_id}/{r.message_id}"
-    return f"[{name or _name(r)}]({url})"
+    return f"[{_name(r)}]({url})"
 
 
 def _lands(n: int) -> str:
@@ -298,14 +219,8 @@ class ThreadButton(
             await reply(interaction, GONE)
         elif self.action == "summary":
             await reply(interaction, None, embed=so_far_embed(store.results(s.id)))
-        elif self.action == "voters":
-            for page in voter_embeds(s, _posted(store.results(s.id)), store.ballots(s.id)):
-                await reply(interaction, None, embed=page)
-        elif self.action == "details":
-            results = _posted(store.results(s.id))
-            lands = interaction.client.cards.lands(c for r in results for c in r.hand.cards)
-            for page in detail_embeds(s, results, store.ballots(s.id), lands):
-                await reply(interaction, None, embed=page)
+        elif self.action in ("voters", "details"):
+            await open_pages(interaction, s, self.action)
         elif self.action == "more":
             await open_more_form(interaction, s)
         elif self.action == "delete":
