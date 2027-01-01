@@ -14,6 +14,8 @@ I deal opening hands from a decklist, and your team votes on them.
 - `/mulligan more` in that thread adds hands and restarts the voting time.
 - `/mulligan delete` in that thread deletes the hands, votes and my messages.\*
 
+Tap a card's name on a hand to see the card.
+
 **Buttons on each hand**
 - **Keep** or **Mulligan** saves your vote. The hand shows that you voted, but not how. On a 6- or 5-card hand, Keep also asks what you bottom. You can change your vote until voting ends.
 - **Peek** shows who voted what, only to you.

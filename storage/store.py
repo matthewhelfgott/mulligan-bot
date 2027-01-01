@@ -526,7 +526,8 @@ class Store:
         return {key: row["land"] for key, row in self.card_rows(keys).items()}
 
     def card_rows(self, keys: Iterable[str]) -> dict[str, dict]:
-        """By key: `land`, `land_back` (each True, False or None) and `checked_at`."""
+        """By key: `land` and `land_back` (each True, False or None), `image` (a link,
+        empty if there is none, or None) and `checked_at`."""
         wanted = list(dict.fromkeys(keys))
         found = {}
         for i in range(0, len(wanted), 500):
@@ -537,18 +538,23 @@ class Store:
                 found[row["key"]] = {
                     "land": land,
                     "land_back": back,
+                    "image": row["image"],
                     "checked_at": row["checked_at"],
                 }
         return found
 
-    def save_cards(self, cards: dict[str, tuple[bool, bool] | None], now: int) -> None:
-        """Whether each card is a land, and whether its back is one. None: not found."""
+    def save_cards(self, cards: dict[str, tuple[bool, bool, str] | None], now: int) -> None:
+        """Whether each card is a land, whether its back is one, and a link to its picture. None:
+        not found, which takes nothing away that was known."""
         with transaction(self.conn):
             self.conn.executemany(
-                "INSERT INTO cards (key, land, land_back, checked_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET land = excluded.land, land_back = excluded.land_back, "
+                "INSERT INTO cards (key, land, land_back, image, checked_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT DO UPDATE SET land = COALESCE(excluded.land, land), "
+                "land_back = COALESCE(excluded.land_back, land_back), "
+                "image = COALESCE(NULLIF(excluded.image, ''), image, ''), "
                 "checked_at = excluded.checked_at",
-                [(key, *(faces or (None, None)), now) for key, faces in cards.items()],
+                [(key, *(faces or (None, None, "")), now) for key, faces in cards.items()],
             )
 
 

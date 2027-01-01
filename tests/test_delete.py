@@ -23,7 +23,7 @@ from bot.results import ThreadButton
 from bot.resume import ResumeButton
 from bot.voting import VoteButton
 from storage.store import Store
-from tests.fakes import CHANNEL, GUILD, error, press, said
+from tests.fakes import CHANNEL, GUILD, error, press, said, title_of
 from tests.test_bot import button, created, draft, failing, two_sets, voting
 
 TABLES = ("sets", "batches", "hands", "posts", "votes", "removals")
@@ -507,7 +507,7 @@ async def test_a_thread_deleted_during_the_last_message(bot):
 
     async def last(**kw):
         message = await send(**kw)
-        if "every hand" in (kw["embed"].title or ""):
+        if "every hand" in title_of(message):
             bot.store.forget_thread(thread.id)
         return message
 

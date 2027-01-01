@@ -8,10 +8,9 @@ from itertools import zip_longest
 
 import discord
 
-from engine.deal import Board, Hand, HandCounts, Lands, in_order
+from engine.deal import Board, HandCounts, Lands, in_order
 from engine.decklist import CardLine, Decklist, card_key, card_lines, count
 from engine.setup import Check
-from engine.titles import hand_title
 from storage.store import Ballot, MulliganSet
 
 COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
@@ -116,13 +115,6 @@ def post_list_embed(check: Check) -> discord.Embed:
 def swap_lines(outs: Iterable[CardLine], ins: Iterable[CardLine]) -> str:
     return "\n".join(
         [f"-{c.quantity} {c.name}" for c in outs] + [f"+{c.quantity} {c.name}" for c in ins]
-    )
-
-
-def hand_embed(hand: Hand, opponent: str, lands: Lands) -> discord.Embed:
-    cards = "\n".join(f"- {plain(name)}" for name in in_order(hand.cards, lands))
-    return discord.Embed(
-        title=plain(hand_title(hand, opponent)), description=cards, color=COLORS[hand.size]
     )
 
 

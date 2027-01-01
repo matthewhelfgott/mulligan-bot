@@ -1,4 +1,4 @@
-"""The Keep and Mulligan buttons under each hand."""
+"""The buttons under each hand, and the votes shown on it."""
 
 from __future__ import annotations
 
@@ -7,18 +7,20 @@ import copy
 import logging
 import time
 from collections.abc import Sequence
+from functools import partial
+from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import aiohttp
 import discord
 
+from bot.hand import HandView, inert, show
 from bot.text import (
     bottom_line,
     by_choice,
     by_name,
     cards_line,
     cut_name,
-    plain,
     voter_names,
 )
 from bot.ui import Form, Pressable, reply
@@ -27,10 +29,14 @@ from engine.decklist import HAND
 from engine.titles import short_title
 from storage.store import Ballot, MulliganSet
 
+if TYPE_CHECKING:
+    from bot.client import MulliganBot
+
 log = logging.getLogger(__name__)
 
 _FOOTER_MAX = 2000  # of Discord's 2,048 characters
 _FIELD_MAX = 1000  # of Discord's 1,024 characters
+_VOTED_MAX = 2000  # of the 4,000 characters for all text on a hand
 _POP_UP_MAX = 3900  # of the 4,000 characters a pop-up's text can have, with room for headings
 _EDIT_TIMEOUT_S = 20
 # Discord puts a notice above it that the form will be submitted to the bot.
@@ -46,6 +52,10 @@ def is_open(s: MulliganSet, now: int) -> bool:
     return s.status in ("posting", "paused") or (s.status == "voting" and now < s.ends_at)
 
 
+def vote_id(hand_id: int, keep: bool) -> str:
+    return f"mull:vote:{hand_id}:{'keep' if keep else 'mull'}"
+
+
 class VoteButton(
     Pressable,
     discord.ui.DynamicItem[discord.ui.Button],
@@ -56,7 +66,7 @@ class VoteButton(
             discord.ui.Button(
                 label="Keep" if keep else "Mulligan",
                 style=discord.ButtonStyle.secondary,
-                custom_id=f"mull:vote:{hand_id}:{'keep' if keep else 'mull'}",
+                custom_id=vote_id(hand_id, keep),
             )
         )
         self.hand_id, self.keep = hand_id, keep
@@ -258,7 +268,8 @@ async def update_hand(interaction: discord.Interaction, s: MulliganSet, hand_id:
     One edit shows everything saved by then, so when several people press at once, those it
     covers need no edit of their own. After a failed edit, the next in line tries.
     """
-    if interaction.message is None or not interaction.message.embeds:
+    message = interaction.message
+    if message is None or not (message.flags.components_v2 or message.embeds):
         return False  # someone removed it
     updates = _updates.setdefault(hand_id, _Updates())
     updates.asked += 1
@@ -267,19 +278,17 @@ async def update_hand(interaction: discord.Interaction, s: MulliganSet, hand_id:
         if updates.done >= mine:
             return True
         covers = updates.asked
-        store = interaction.client.store
-        shown = store.votes_shown(hand_id)
-        ballots = store.ballots(s.id)
-        lands = {}
-        if shown:
-            bottomed = {name for b in ballots if b.hand_id == hand_id for name in b.bottom}
-            lands = interaction.client.cards.lands(bottomed)
-        embed = _with_votes(interaction.message.embeds[0], hand_id, ballots, shown, lands)
+        bot, edit = interaction.client, interaction.edit_original_response
+        hand = bot.store.hand(hand_id)
+        if hand is None:
+            return False  # the set was just deleted
+        if message.flags.components_v2:
+            change = show(partial(draw_hand, bot, s, hand_id, hand), lambda v: edit(view=v))
+        else:  # posted before cards folded open. It keeps its look
+            embed = _with_votes(message.embeds[0], bot, s, hand_id)
+            change = edit(embed=embed, view=vote_view(hand_id, bot.store.votes_shown(hand_id)))
         try:
-            await asyncio.wait_for(
-                interaction.edit_original_response(embed=embed, view=vote_view(hand_id, shown)),
-                _EDIT_TIMEOUT_S,
-            )
+            await asyncio.wait_for(change, _EDIT_TIMEOUT_S)
         except (discord.HTTPException, aiohttp.ClientError, OSError, TimeoutError) as exc:
             log.warning("Could not update hand %d: %s", hand_id, repr(exc))
             return False
@@ -287,14 +296,44 @@ async def update_hand(interaction: discord.Interaction, s: MulliganSet, hand_id:
         return True
 
 
-def _with_votes(
-    old: discord.Embed, hand_id: int, ballots: list[Ballot], shown: bool, lands: Lands
-) -> discord.Embed:
+def draw_hand(bot: MulliganBot, s: MulliganSet, hand_id: int, hand: Hand, folds: bool) -> HandView:
+    """A hand's message as it should be now."""
+    ballots, shown = bot.store.ballots(s.id), bot.store.votes_shown(hand_id)
+    lands = bot.cards.lands(hand.cards)
+    if shown:
+        voters_by_choice = _votes_on(hand_id, ballots, lands)
+        votes = "\n".join(
+            f"**{label} ({len(voters)})**\n{_fit(voters, _FIELD_MAX)}"
+            for keep, label in CHOICES
+            for voters in [voters_by_choice[keep]]
+        )
+    else:
+        names = [inert(name) for name in _voters(hand_id, ballots)]
+        # Also without votes: the line would move what people are reading when it appears.
+        votes = f"-# Voted ({len(names)})"
+        if names:
+            votes += ": " + _fit(names, _VOTED_MAX, ", ")
+    pictures = bot.cards.pictures(hand.cards)
+    buttons = vote_buttons(hand_id, shown)
+    return HandView(hand, s.opponent, lands, pictures, votes, buttons, folds=folds)
+
+
+def _voters(hand_id: int, ballots: list[Ballot]) -> list[str]:
+    """Who voted on a hand. By name, so that the order says nothing about how anyone voted."""
     votes = by_choice(ballots, voter_names(ballots))
+    return sorted(votes[hand_id, True] + votes[hand_id, False], key=str.casefold)
+
+
+def _with_votes(
+    old: discord.Embed, bot: MulliganBot, s: MulliganSet, hand_id: int
+) -> discord.Embed:
+    """The same for a hand in the older format, which is an embed."""
+    ballots = bot.store.ballots(s.id)
     new = copy.deepcopy(old)  # Embed.copy() shares its fields
     new.clear_fields()
     new.remove_footer()
-    if shown:
+    if bot.store.votes_shown(hand_id):
+        lands = bot.cards.lands(bot.store.hand(hand_id).cards)
         voters_by_choice = _votes_on(hand_id, ballots, lands)
         # Side by side, unless the lines are long.
         narrow = not any(b.bottom for b in ballots if b.hand_id == hand_id)
@@ -302,9 +341,8 @@ def _with_votes(
             voters = voters_by_choice[keep]
             name = f"{label} ({len(voters)})"
             new.add_field(name=name, value=_fit(voters, _FIELD_MAX), inline=narrow)
-    elif voters := votes[hand_id, True] + votes[hand_id, False]:
-        # By name, so that the order says nothing about how anyone voted.
-        new.set_footer(text=voted_line(sorted(voters, key=str.casefold)))
+    elif voters := _voters(hand_id, ballots):
+        new.set_footer(text=voted_line(voters))
     return new
 
 
@@ -315,17 +353,17 @@ def _votes_on(hand_id: int, ballots: list[Ballot], lands: Lands) -> dict[bool, l
     for b in by_name(ballots, names):
         if b.hand_id == hand_id:
             bottomed = f"\n{bottom_line(b.bottom, lands)}" if b.bottom else ""
-            found[b.keep].append(plain(names[b.user_id]) + bottomed)
+            found[b.keep].append(inert(names[b.user_id]) + bottomed)
     return found
 
 
-def _fit(voters: list[str], room: int) -> str:
+def _fit(voters: list[str], room: int, between: str = "\n") -> str:
     """As many voters as fit, and how many more there are."""
-    text = "\n".join(voters) or "Nobody"
+    text = between.join(voters) or "Nobody"
     shown = len(voters)
     while len(text) > room:
         shown -= 1
-        text = "\n".join([*voters[:shown], f"…and {len(voters) - shown} more"])
+        text = between.join([*voters[:shown], f"…and {len(voters) - shown} more"])
     return text
 
 
@@ -335,11 +373,15 @@ def voted_line(names: list[str]) -> str:
     return line if len(line) <= _FOOTER_MAX else line[: _FOOTER_MAX - 1] + "…"
 
 
+def vote_buttons(hand_id: int, shown: bool = False) -> list[discord.ui.Item]:
+    peek = [] if shown else [PeekButton(hand_id)]
+    votes = [VoteButton(hand_id, True), VoteButton(hand_id, False)]
+    return [*votes, *peek, ShowVotesButton(hand_id, not shown)]
+
+
 def vote_view(hand_id: int, shown: bool = False) -> discord.ui.View:
+    """For a hand in the older format."""
     view = discord.ui.View(timeout=None)
-    view.add_item(VoteButton(hand_id, True))
-    view.add_item(VoteButton(hand_id, False))
-    if not shown:
-        view.add_item(PeekButton(hand_id))
-    view.add_item(ShowVotesButton(hand_id, not shown))
+    for button in vote_buttons(hand_id, shown):
+        view.add_item(button)
     return view

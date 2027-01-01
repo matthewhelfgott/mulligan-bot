@@ -25,7 +25,7 @@ def test_an_older_database_is_upgraded_with_its_data(tmp_path):
         "channel_id) VALUES (1, 1, 1, 'Deleted draft', 'B', '', 1)"
     )
     conn.execute("DELETE FROM sets WHERE id = 2")
-    assert db.migrate(conn) == 6
+    assert db.migrate(conn) == 7
     store = Store(conn)
     assert [s.deck_name for s in store.in_thread(9)] == ["A"] and store.messages_in(9) == {77}
     assert store.ballots(1) == [Ballot(1, 5, "Ann", True, 1, ())]

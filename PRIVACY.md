@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last changed: December 31, 2026
+Last changed: January 1, 2027
 
 This policy covers one bot: the copy of mulligan-bot that Matthew Helfgott runs on Discord. The code is
 public, and anyone can run their own copy. This policy doesn't cover those copies: ask whoever runs
@@ -14,8 +14,8 @@ them what they do with your data.
   user ID and the name you had on that server.
 - **Who started a set or added hands:** their Discord user ID.
 - **Where it was posted:** the IDs of the server, channel, thread and the bot's messages.
-- **Card names** it has looked up, including anything else typed as a card, and whether each is a land.
-  These stay after a set is deleted, but aren't linked to a person, set or server.
+- **Card names** it has looked up, including anything else typed as a card, whether each is a land,
+  and a link to its picture. These stay after a set is deleted, but aren't linked to a person, set or server.
 
 The bot doesn't store what people write in the channels. It also keeps technical logs of errors, which
 can include some of the details above. Older logs are replaced over time.
@@ -31,7 +31,8 @@ advertising.
 - **Discord:** the bot posts the decklist, sideboarding, hands, voters' names, results and who started
   the set there. It may also send a direct message to that person if something goes wrong.
 - **[Scryfall](https://scryfall.com):** the bot sends it whatever was typed as a card name, to find
-  out which are lands. It sends nothing about you or your server.
+  out which are lands and to get links to their pictures. Discord loads those pictures from Scryfall.
+  The bot sends it nothing about you or your server.
 - **Backups:** encrypted copies are kept with a cloud storage provider.
 
 ## How long it is kept

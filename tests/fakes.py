@@ -28,6 +28,22 @@ def error(kind, status):
     return kind(SimpleNamespace(status=status, reason="test"), "test")
 
 
+def as_read(embed, view):
+    """What a message with these has when it is read back."""
+    new = isinstance(view, discord.ui.LayoutView)
+    assert not (new and embed)  # Discord refuses both in one message
+    rows = view.children if new else [SimpleNamespace(children=view.children)] if view else []
+    flags = SimpleNamespace(components_v2=new)
+    return {"embeds": [embed] if embed else [], "components": rows, "flags": flags}
+
+
+def title_of(message):
+    """Of an embed, or of a hand, which has none."""
+    if message.embeds:
+        return message.embeds[0].title
+    return message.components[0].children[0].content.strip("*").replace("\\", "")
+
+
 class FakeThread:
     __class__ = discord.Thread  # for isinstance
 
@@ -55,9 +71,8 @@ class FakeThread:
             created_at=discord.utils.utcnow(),
             author=SimpleNamespace(id=BOT_ID),
             is_system=lambda: False,
-            embeds=[kw["embed"]],
             kw=kw,
-            components=[SimpleNamespace(children=kw["view"].children)] if kw.get("view") else [],
+            **as_read(kw.get("embed"), kw.get("view")),
         )
         self.messages.append(message)
         self.archived = False  # posting opens it again
@@ -123,7 +138,7 @@ class FakeThread:
 
     @property
     def titles(self):
-        return [m.embeds[0].title for m in self.messages]
+        return [title_of(m) for m in self.messages]
 
 
 def make_channel(guild, channel_id=CHANNEL, perms=None):
@@ -242,7 +257,9 @@ def press(bot, user_id=OWNER, channel_id=CHANNEL):
         setattr(it.response, name, AsyncMock(side_effect=lambda *a, **k: done.append(1)))
     it.followup.send = AsyncMock()
     it.message = SimpleNamespace(
-        embeds=[discord.Embed(title="A hand", description="- Opt", color=5)], components=[]
+        embeds=[discord.Embed(title="A hand", description="- Opt", color=5)],
+        components=[],
+        flags=SimpleNamespace(components_v2=False),
     )
     it.edit_original_response = AsyncMock()
     it.permissions = discord.Permissions.none()
