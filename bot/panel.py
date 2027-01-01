@@ -620,7 +620,7 @@ def board_values(s: MulliganSet, text: str) -> dict[str, object]:
     return values
 
 
-class NewSetForm(SizesForm, title="New mulligan set: page 1 of 2"):
+class NewSetForm(SizesForm, title="New set: page 1 of 2"):
     """`s`: the draft to change, if they came back to this page."""
 
     def __init__(self, s: MulliganSet | None = None) -> None:
@@ -690,7 +690,7 @@ class NewSetForm(SizesForm, title="New mulligan set: page 1 of 2"):
         )
 
 
-class ListsForm(Form, title="New mulligan set: page 2 of 2"):
+class ListsForm(Form, title="New set: page 2 of 2"):
     def __init__(self, s: MulliganSet) -> None:
         super().__init__()
         self.set_id = s.id

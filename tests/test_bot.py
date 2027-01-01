@@ -143,7 +143,7 @@ async def test_the_first_page_leads_to_the_second_and_back(bot):
     it = press(bot)
     await shown["view"].children[1].callback(it)
     back = it.response.send_modal.call_args.args[0]
-    assert back.title == "New mulligan set: page 1 of 2"
+    assert back.title == "New set: page 1 of 2"
     boxes = (back.deck, back.opponent, back.seven, back.six, back.five)
     assert [b.component.default for b in boxes] == ["UW Momo", "B", "6", "2", "0"]
     it = press(bot)
@@ -155,7 +155,7 @@ async def test_the_first_page_leads_to_the_second_and_back(bot):
     it = press(bot)
     await button("second", 1).callback(it)
     form = it.response.send_modal.call_args.args[0]
-    assert form.title == "New mulligan set: page 2 of 2"
+    assert form.title == "New set: page 2 of 2"
     it = press(bot)
     await fill(form, it, cards=DECK, swaps=SWAPS)
     assert not create_disabled(it.edit_original_response.call_args.kwargs["view"])
