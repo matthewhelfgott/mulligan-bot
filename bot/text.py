@@ -14,7 +14,7 @@ from engine.decklist import CardLine, Decklist, card_key, card_lines, count
 from engine.setup import Check
 from storage.store import Ballot, MulliganSet
 
-_MARKDOWN = re.compile(r"([\\*_~`|<>\[\]@:]|^[#+-])")
+_MARKDOWN = re.compile(r"([\\*_~`|<>\[\]@:.]|^[#+-])")  # the dot: "7. Bob" is a list
 COLORS = {7: 0x78B159, 6: 0xFDCB58, 5: 0xDD2E44}
 EMBED_TEXT_MAX = 4096
 CARD_NAME_MAX = 100  # Discord's limit for a line to choose in a form. Real names are shorter
@@ -30,7 +30,7 @@ def inert(text: str) -> str:
 
 
 def plain(text: str) -> str:
-    """User text without formatting. Mentions never work: the bot allows none."""
+    """User text without formatting. Links and mentions can still show, but nobody is pinged."""
     return discord.utils.escape_markdown(" ".join(text.split()))
 
 

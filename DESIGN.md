@@ -339,8 +339,8 @@ explaining how to export and paste.
   everything is posted, so a delay in posting never uses up voting time.
 - Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
   deleted.
-- User text can't mention anyone or break formatting, and names on a hand can't add links.
-  Long names are cut to fit.
+- User text can't mention anyone or break formatting, and voters' and card names can't add
+  links. Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,
   who asked, when), `hands` (batch, board, number, size, play/draw, cards) and `votes` (hand, user,
   choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets'

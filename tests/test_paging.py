@@ -8,6 +8,7 @@ import pytest
 
 from bot import paging
 from bot.paging import PageButton, PagePicker
+from bot.text import inert
 from engine.deal import Board, Hand
 from engine.tally import Votes
 from storage.store import HandVotes
@@ -267,6 +268,27 @@ async def test_a_list_of_names_that_is_too_long_says_how_many_more(bot, big):
         text = "".join(e.description for e in await all_pages(bot, big.set_id, action))
         more = int(re.search(r" …and (\d+) more\n", text)[1])
         assert more + text.count("\\*" * 28) == 328
+
+
+@pytest.mark.parametrize("bottom", [(), ("Opt",)])  # the names are also grouped by that
+async def test_names_show_exactly_as_typed_with_nothing_to_click(bot, bottom):
+    names = ["[a](https://e.example)", "https://a.example/b_c", "<@5>", "<t:0:R> *x* __y__"]
+    names += ["under_score", "Ann-Marie (she/her) #1", "- dash", "back\\"]
+    set_id, *_ = await voting(bot)
+    hand = bot.store.results(set_id)[0].id
+    for user, name in enumerate(names * 2):
+        name += " k" if user < len(names) else " m"
+        bot.store.vote(hand, user, name, user < len(names), 1, bottom if name[-1] == "k" else ())
+    for action in ("details", "voters"):
+        text = (await Pages.open(bot, set_id, action)).embed.description
+        for name in names:
+            for vote in "km":
+                (found,) = re.findall(rf"{re.escape(inert(name))} {vote}", text)
+                assert re.sub(r"\\([^a-zA-Z0-9\s])", r"\1", found) == f"{name} {vote}"
+        # The only links are the ones to the hands.
+        links = re.findall(r"(?<!\\)\]\(|https://", text)
+        assert len(links) == 2 * text.count("https://discord.com/channels/")
+        assert not re.search(r"(?<!\\)<[@t]", text)
 
 
 def results(pre, post):
