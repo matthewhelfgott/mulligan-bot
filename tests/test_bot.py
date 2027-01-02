@@ -195,6 +195,43 @@ async def test_a_first_page_left_open_changes_both_boards(bot):
     assert s.pre == s.post == HandCounts(3, 1)
 
 
+@pytest.mark.parametrize("six", ["0", "", "two"])  # a bad number is replaced by 0, as it was
+async def test_a_new_name_on_the_first_page_keeps_the_postboard_hands(bot, six):
+    await start(bot, press(bot), swaps=SWAPS)
+    await fill(form_for("post", bot.store.get(1)), press(bot), seven="2", six="1", five="")
+    sizes = {"seven": "8", "six": six, "five": ""}
+    await fill(form_for("first", bot.store.get(1)), press(bot), deck="New", opponent="C", **sizes)
+    s = bot.store.get(1)
+    assert (s.deck_name, s.opponent) == ("New", "C")
+    assert (s.pre, s.post) == (HandCounts(8), HandCounts(3, 1))
+    sizes = {"seven": "4", "six": "1", "five": ""}
+    await fill(form_for("first", s), press(bot), deck="New", opponent="C", **sizes)
+    s = bot.store.get(1)
+    assert s.pre == s.post == HandCounts(5, 1)
+
+
+async def test_a_name_from_an_old_first_page_keeps_the_postboard_hands(bot):
+    await start(bot, press(bot), swaps=SWAPS)
+    form = form_for("first", bot.store.get(1))  # open while the panel is used
+    for board, seven in (("pre", "5"), ("post", "3")):
+        await fill(form_for(board, bot.store.get(1)), press(bot), seven=seven, six="", five="")
+    await fill(form, press(bot), deck="New", opponent="C", seven="8", six="0", five="0")
+    s = bot.store.get(1)
+    assert (s.deck_name, s.pre, s.post) == ("New", HandCounts(5), HandCounts(3))
+
+
+async def test_a_new_name_keeps_having_no_preboard_hands(bot):
+    await start(bot, press(bot), swaps=SWAPS)
+    for board, seven in (("pre", "0"), ("post", "3")):
+        await fill(form_for(board, bot.store.get(1)), press(bot), seven=seven, six="", five="")
+    it = press(bot)
+    form = form_for("first", bot.store.get(1))
+    await fill(form, it, deck="New", opponent="C", seven="0", six="", five="0")
+    assert "Preboard" in fields(it.edit_original_response.call_args.kwargs["embed"])
+    s = bot.store.get(1)
+    assert (s.deck_name, s.pre, s.post) == ("New", HandCounts(0), HandCounts(3))
+
+
 async def test_an_unfinished_first_page_can_be_cancelled_but_not_by_others(bot):
     await fill(NewSetForm(), press(bot), deck="A", opponent="B", seven="8", six="", five="")
     it = press(bot, user_id=501)
@@ -1891,7 +1928,12 @@ async def test_the_real_client_registers_everything(bot):
     in_forum = draft(bot, channel_id=bot.forum.id)
     views.append(render(bot, in_forum, press(bot).user)[1])
     assert picker_in(views[-1])
-    extra = ["mull:resume:1", "mull:thread:endnow:1:9", "mull:deal:1:post:8:2:1:16:0a1b2c"]
+    extra = [
+        "mull:recent:1:0a1b2c3d",
+        "mull:resume:1",
+        "mull:thread:endnow:1:9",
+        "mull:deal:1:post:8:2:1:16:0a1b2c",
+    ]
     extra += ["mull:deal:1:post:8:2:1:16:0a1b2c:ended", "mull:swaps:1:8:2:1"]
     extra += ["mull:page:details:prev:7:99", "mull:page:voters:next:7:1", "mull:pages:details"]
     ids = [i.custom_id for view in views for i in view.children] + extra

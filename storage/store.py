@@ -59,6 +59,13 @@ _EDITABLE = {f.name for f in fields(MulliganSet)} - {"id", "guild_id", "owner_id
 
 
 @dataclass(frozen=True)
+class UsedSet:
+    set: MulliganSet
+    used_at: int  # when its newest hands were dealt
+    starter: str | None  # the name of who started it, if they voted in it
+
+
+@dataclass(frozen=True)
 class Post:
     id: int
     kind: str  # intro, pre_list, post_list, hand, closing, summary, pre_results, post_results
@@ -259,6 +266,24 @@ class Store:
             (thread_id,),
         )
         return [MulliganSet(**dict(row)) for row in rows]
+
+    def used_sets(self, guild_id: int, since: int, set_id: int | None = None) -> list[UsedSet]:
+        """A server's sets with hands dealt since then, the newest hands first. Or only one."""
+        rows = self.conn.execute(
+            "SELECT s.*, MAX(b.created_at) AS used_at, (SELECT v.name FROM votes v JOIN hands h "
+            "ON h.id = v.hand_id WHERE h.set_id = s.id AND v.user_id = s.owner_id "
+            "ORDER BY v.voted_at DESC LIMIT 1) AS starter "
+            "FROM sets s JOIN batches b ON b.set_id = s.id "
+            "WHERE s.guild_id = ? AND s.id = COALESCE(?, s.id) "
+            "AND s.status NOT IN ('draft', 'dead') "
+            "GROUP BY s.id HAVING used_at >= ? ORDER BY used_at DESC, s.id DESC",
+            (guild_id, set_id, since),
+        )
+        found = []
+        for row in map(dict, rows):
+            used_at, starter = row.pop("used_at"), row.pop("starter")
+            found.append(UsedSet(MulliganSet(**row), used_at, starter))
+        return found
 
     def messages_in(self, thread_id: int) -> set[int]:
         """Every saved message in a thread, whichever set it belongs to, or belonged to if it is

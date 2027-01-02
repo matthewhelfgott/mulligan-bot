@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import secrets
 import time
@@ -21,6 +22,7 @@ from bot.permissions import (
     needs_tag,
     usable_tags,
 )
+from bot.recent import RecentDeck, find_deck, recent_decks
 from bot.text import block, form_list, plain, swap_lines
 from bot.ui import Form, Pressable, reply
 from engine.deal import MAX_PER_BATCH, Board, HandCounts, Lands, Turns, deal
@@ -76,11 +78,17 @@ def used_names(bot: MulliganBot, s: MulliganSet) -> set[str]:
 # ------------------------------------------------------------------------------ between the pages
 
 
-def render_next(s: MulliganSet, problems: list[str]) -> tuple[discord.Embed, discord.ui.View]:
+def render_next(
+    s: MulliganSet, problems: list[str], decks: list[RecentDeck] | None = None
+) -> tuple[discord.Embed, discord.ui.View]:
     """The message after page 1. Discord can't open a form straight from another."""
+    has_deck = bool(s.deck_text.strip())  # they came back from the panel
     if problems:
         title, text = "⛔ Check your hand sizes", "\n".join(plain(p) for p in problems)
         text += "\nThe rest is kept."
+    elif has_deck:
+        title, text = "Your decklist", "It is saved. You can change it"
+        text += ", or use another one instead." if decks else "."
     else:
         title = "Next: your decklist"
         text = f"Hands: {s.pre.seven} at 7 cards, {s.pre.six} at 6, {s.pre.five} at 5."
@@ -91,8 +99,12 @@ def render_next(s: MulliganSet, problems: list[str]) -> tuple[discord.Embed, dis
     if problems:
         buttons = [("first", "Fix page 1", green)]
     else:
-        buttons = [("second", "Add decklist", green), ("first", "Back", grey)]
+        buttons = [("second", "Edit decklist" if has_deck else "Add decklist", green)]
+        buttons += [("overview", "Overview", grey)] if has_deck else []
+        buttons += [("first", "Back", grey)]
     view = discord.ui.View(timeout=None)
+    if decks and not problems:
+        view.add_item(DeckPicker(s.id, decks))
     for action, label, style in (*buttons, ("cancel", "Cancel", grey)):
         custom_id = f"mull:panel:{action}:{s.id}"
         button = discord.ui.Button(label=label, style=style, custom_id=custom_id)
@@ -103,8 +115,57 @@ def render_next(s: MulliganSet, problems: list[str]) -> tuple[discord.Embed, dis
 async def show_next(
     interaction: discord.Interaction, s: MulliganSet, problems: list[str] | None = None
 ) -> None:
-    embed, view = render_next(s, problems or [])
+    bot, decks = interaction.client, []
+    if not problems:
+        decks = recent_decks(bot, interaction.user, int(time.time()), s.deck_name)
+    embed, view = render_next(s, problems or [], decks)
     await interaction.edit_original_response(content=None, embed=embed, view=view)
+
+
+class DeckPicker(
+    Pressable,
+    discord.ui.DynamicItem[discord.ui.Select],
+    template=r"mull:recent:(?P<id>[0-9]+):[0-9a-f]+",
+):
+    """Decks that were used lately. Picking one opens it in a form, and nothing is saved yet."""
+
+    def __init__(self, set_id: int, decks: list[RecentDeck] | None = None) -> None:
+        options = [deck.option() for deck in decks or ()]
+        super().__init__(
+            discord.ui.Select(
+                # Different each time, so that Discord shows a new menu with nothing picked.
+                custom_id=f"mull:recent:{set_id}:{secrets.token_hex(4)}",
+                placeholder="Use a recent deck",
+                options=options or [discord.SelectOption(label="None", value="0")],
+            )
+        )
+        self.set_id = set_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]))
+
+    async def pressed(self, interaction: discord.Interaction) -> None:
+        s = await own_draft(interaction, self.set_id)
+        if s is None:
+            return
+        # The message may be old. The deck may be gone, or this person may not see it any more.
+        store, picked = interaction.client.store, int(self.item.values[0])
+        deck = find_deck(interaction.client, interaction.user, int(time.time()), picked)
+        if deck is None:
+            await interaction.response.defer()
+            await show_next(interaction, s)
+            await reply(interaction, "That deck isn't available any more.")
+            return
+        await interaction.response.send_modal(ListsForm(s, deck))
+        # Discord ignores picking the same line twice. If they close the form, they need a new menu.
+        try:
+            await show_next(interaction, s)
+            # Discord can be slow. If they sent the form meanwhile, this has replaced the panel.
+            if (new := store.get(s.id)) and new != s and new.status == "draft":
+                await refresh(interaction, s.id)
+        except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:
+            log.warning("Could not reset the menu of recent decks: %r", exc)
 
 
 # ----------------------------------------------------------------------------------- the panel
@@ -240,6 +301,7 @@ def panel_view(
         ("pre", "Preboard hands", grey, 3, False),
         ("post", "Postboard hands", grey, 3, not has_board),
         ("create", create_label(s, channel), green, 4, not can_create),
+        ("menu", "Back", grey, 4, False),
         ("cancel", "Cancel", grey, 4, False),
     ):
         button = discord.ui.Button(
@@ -509,7 +571,10 @@ class PanelButton(
                 )
             else:  # it changed just now
                 await own_draft(interaction, s.id)  # says how
-        elif self.action == "check":
+        elif self.action == "menu":
+            await interaction.response.defer()
+            await show_next(interaction, s)
+        elif self.action in ("check", "overview"):
             await refresh(interaction, s.id)
         elif self.action == "create":
             await create(interaction, s)
@@ -626,6 +691,7 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
     def __init__(self, s: MulliganSet | None = None) -> None:
         super().__init__()
         self.set_id = s.id if s else None
+        self.shown = s.pre if s else HandCounts(DEFAULT_HANDS)
         self.deck = text_field(
             "Your deck's name",
             s.deck_name if s else "",
@@ -641,7 +707,7 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         self.add_item(self.deck)
         self.add_item(self.opponent)
         self.add_sizes(
-            s.pre if s else HandCounts(DEFAULT_HANDS),
+            self.shown,
             "Used for preboard, and again for postboard if you add sideboarding. "
             f"At most {MAX_PER_BATCH} hands in total.",
         )
@@ -660,14 +726,25 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         s = await own_draft(interaction, set_id)
         if s is None:
             return
-        values = count_values(Board.PRE, counts)
-        if s.board_text.strip():
-            values |= count_values(Board.POST, counts)
+        values = {}
+        if self.set_id is not None and self._same_sizes():
+            problems = []  # only the names changed. Postboard can have its own sizes, which stay
+        else:
+            values = count_values(Board.PRE, counts)
+            if s.board_text.strip() and counts != self.shown:
+                values |= count_values(Board.POST, counts)
         store.edit_draft(set_id, deck_name=deck, opponent=opponent, **values)
         if problems:
             await show_next(interaction, store.get(set_id), problems)
         else:
             await refresh(interaction, set_id)
+
+    def _same_sizes(self) -> bool:
+        """Whether the boxes are as they were shown."""
+        try:
+            return read_counts(*self.sizes()) == self.shown
+        except ValueError:
+            return False
 
     @staticmethod
     def _start(interaction: discord.Interaction, deck: str, opponent: str) -> int:
@@ -690,20 +767,35 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         )
 
 
-class ListsForm(Form, title="New set: page 2 of 2"):
-    def __init__(self, s: MulliganSet) -> None:
-        super().__init__()
-        self.set_id = s.id
+class ListsForm(Form):
+    """`picked`: a recent deck to start with, instead of what was typed before."""
+
+    def __init__(self, s: MulliganSet, picked: RecentDeck | None = None) -> None:
+        super().__init__(title="Check your deck" if picked else "New set: page 2 of 2")
+        self.set_id, self.name = s.id, None
+        if picked:
+            # The name they typed for this set, unless it belongs to a deck that they replace.
+            name = picked.name if s.deck_text.strip() else s.deck_name
+            same = name.casefold() == picked.name.casefold()
+            self.name = text_field(
+                "Your deck's name",
+                name,
+                max_length=NAME_MAX,
+                description="For this set only." if same else f"Saved as {picked.name}.",
+            )
+            self.add_item(self.name)
         self.cards = text_field(
             "Decklist",
-            s.deck_text,
+            picked.text if picked else s.deck_text,
             long=True,
             max_length=MAX_LENGTH,
-            description="Paste an export. Include the sideboard if you have one.",
+            description="Check the list, and change what you like."
+            if picked
+            else "Paste an export. Include the sideboard if you have one.",
         )
         self.swaps = text_field(
             "Sideboarding (optional)",
-            s.board_text,
+            "" if picked else s.board_text,  # it was for another deck
             long=True,
             max_length=MAX_LENGTH,
             required=False,
@@ -718,7 +810,13 @@ class ListsForm(Form, title="New set: page 2 of 2"):
         s = await own_draft(interaction, self.set_id)
         if s is None:
             return
-        values = board_values(s, self.swaps.component.value)
+        # A picked deck starts afresh, with the usual postboard hands if it has sideboarding.
+        before = dataclasses.replace(s, board_text="") if self.name else s
+        values = board_values(before, self.swaps.component.value)
+        if self.name:
+            values["deck_name"] = " ".join(self.name.component.value.split()) or s.deck_name
+            if s.deck_text.strip():  # a name they gave the thread was for the other deck
+                values["thread_name"] = None
         await save(interaction, self.set_id, deck_text=self.cards.component.value, **values)
 
 

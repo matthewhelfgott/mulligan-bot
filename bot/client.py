@@ -14,7 +14,14 @@ from bot.config import Config
 from bot.help import help_embed
 from bot.more import DealButton, SideboardingButton, open_more_form
 from bot.paging import PageButton, PagePicker
-from bot.panel import ChannelPicker, NewSetForm, PanelButton, PlacePicker, TurnsPicker
+from bot.panel import (
+    ChannelPicker,
+    DeckPicker,
+    NewSetForm,
+    PanelButton,
+    PlacePicker,
+    TurnsPicker,
+)
 from bot.poster import Poster
 from bot.remover import Remover
 from bot.results import MAX_CHOICES, ThreadButton, ask_to_delete, choose_set_view, may_manage
@@ -107,6 +114,7 @@ class MulliganBot(discord.Client):
             VoteButton,
             PeekButton,
             ShowVotesButton,
+            DeckPicker,
             ChannelPicker,
             PlacePicker,
             PanelButton,

@@ -31,6 +31,9 @@ advertising.
 
 - **Discord:** the bot posts the decklist, sideboarding, hands, voters' names, results and who started
   the set there. It may also send a direct message to that person if something goes wrong.
+- **Others on the server:** for 30 days after a decklist was last used, the bot offers it for new sets to
+  people who can see the channel it was posted in, with its name and matchup, and the name of whoever started
+  the set if they voted in it. A set made from it has its own copy.
 - **[Scryfall](https://scryfall.com):** the bot sends it whatever was typed as a card name, to find
   out which are lands and to get links to their pictures. Discord loads those pictures from Scryfall.
   The bot sends it nothing about you or your server.
