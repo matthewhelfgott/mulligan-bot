@@ -116,22 +116,31 @@ same form.
 A hand looks like this:
 
 > 🟨 **6-CARD · (Pre) Hand 04: vs. GW Offense · on the play**
-> - Floodfarm Verge
-> - Gleaming Bastion
-> - Gleaming Bastion
-> - Hallowed Fountain
-> - Springleaf Drum
-> - Practiced Offense
-> - Sage of the Skies
+>
+> Floodfarm Verge ⌄\
+> Gleaming Bastion ⌄\
+> Gleaming Bastion ⌄\
+> Hallowed Fountain ⌄\
+> Springleaf Drum ⌄\
+> Practiced Offense ⌄\
+> Sage of the Skies ⌄
+>
+> Voted (2): Ann, Bob
 >
 > `[ Keep ]` `[ Mulligan ]` `[ Peek ]` `[ Show everyone ]`
 
-- Text only, no card images. Lands first, then spells.
+- Lands first, then spells.
+- **Tapping a name folds open the whole card below it**, only for that person. Discord does this
+  itself, with its Collapsible component from December 2026, and only loads a picture once its card is
+  opened. The pictures are Scryfall's, whole and by link. A card without one says so.
+- Hands use Discord's newer message format, which that component needs. Hands posted before that are
+  embeds. Discord can't turn one into the other, so they keep their look, and a set can have both.
+- If Discord refuses a hand with cards that fold, the bot posts it with a plain list of names.
 - **Every hand shows seven cards, whatever its size.** Under the London mulligan you always look at
   seven, then put one on the bottom for each mulligan taken. Players know this, so the bot doesn't
   explain it or remind them how many to bottom.
 - **Hand size must be obvious.** Titles start with 🟩 **7-CARD**, 🟨 **6-CARD** or 🟥 **5-CARD**, and
-  each hand is an embed with a matching green, yellow or red bar. The size is always written out
+  each hand has a matching green, yellow or red bar. The size is always written out
   too, so nobody has to rely on color. The intro has a one-line key.
 - Hands of different sizes are shuffled together.
 - A hand and its buttons are one message, so a 24-hand set is about 30 messages. Discord limits how
@@ -141,7 +150,7 @@ A hand looks like this:
 
 - Pressing **Keep** or **Mulligan** saves your vote and adds your name under the hand: `Voted (2):
   Ann, Bob`. That is how you see which hands you have done. Discord can't mark a button for
-  one person only.
+  one person only. It says `Voted (0)` from the start, so that the first vote moves the page less.
 - One vote each. Press the other button to change it. Only a change, or the same
   vote again, gets a private reply, so voting adds nothing to the thread while people talk there.
 - **Keep** on a 6- or 5-card hand opens a pop-up that asks which cards go on the bottom: 1 at 6, 2 at 5.
@@ -320,6 +329,9 @@ explaining how to export and paste.
 - Card types (for lands first and lands in the summary) come from Scryfall, cached locally, looked up
   by front face: full `A // B` names are not found. A card is a land if its front face is. Unknown
   cards sort with the spells, and hands containing one are left out of the land breakdown.
+- Links to the card pictures come with the same lookup, and are asked for again after 90 days. Cards
+  known from before are asked about once more, and a lookup that fails takes away nothing known.
+  After one, pictures wait two minutes, so that nobody waits for them while Scryfall is down.
 - Every message is saved as planned before it is sent, with its ID after, so a restart part-way
   through resumes. Before resuming, the bot checks its own recent messages in the thread, in case one
   was sent but not recorded.
@@ -327,12 +339,13 @@ explaining how to export and paste.
   everything is posted, so a delay in posting never uses up voting time.
 - Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
   deleted.
-- User text can't mention anyone or break formatting. Long names are cut to fit.
+- User text can't mention anyone or break formatting, and names on a hand can't add links.
+  Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,
   who asked, when), `hands` (batch, board, number, size, play/draw, cards) and `votes` (hand, user,
   choice, bottomed cards, time; one per user and hand). `removals` has the IDs of deleted sets'
   messages until they are gone from Discord. `posts` has every message of a set, with its ID once it is
-  sent, and `cards` what Scryfall said about each card.
+  sent, and `cards` what Scryfall said about each card, with the link to its picture.
 - Starting a set: anyone who can create public threads in the chosen channel. The bot checks the
   user's own permission there, not just its own.
 - Ending voting early: the person who started the set, or anyone with Manage Threads. It asks first.
@@ -352,11 +365,11 @@ explaining how to export and paste.
 The bot is meant to be cheap enough for a Raspberry Pi 2, next to other programs. There it uses about
 35 MB of memory, and posting 16 hands took 21 seconds and at most 10% of one processor core.
 
-- No image work: hands are text.
+- No image work: Discord gets the card pictures from Scryfall itself.
 - A vote is one small database write and one edit of the hand. Several votes at once share an edit.
   Totals are counted only when shown.
 - Hands are posted one at a time from a single queue, with small database writes.
-- Scryfall is asked only about cards not seen before, in one or two grouped requests. No bulk card
+- Scryfall is asked only about cards not seen before, or not for 90 days, in one or two grouped requests. No bulk card
   download. Runs in the background so a slow reply never blocks the bot.
 - One timer for the next voting deadline, instead of checking every few seconds.
 - No extra member or message caching.

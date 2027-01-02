@@ -1,7 +1,7 @@
 # mulligan-bot
 
 A Discord bot that deals opening hands from a decklist and lets your team vote Keep or Mulligan.
-See [`DESIGN.md`](DESIGN.md) for how it works and why. It sets up a thread of hands,
+Tap a card's name on a hand to see the card. See [`DESIGN.md`](DESIGN.md) for how it works and why. It sets up a thread of hands,
 takes votes, posts a summary, and can add more hands to the same thread.
 
 ## Run it
@@ -36,8 +36,9 @@ is deleted, when the bot is removed from the server, and 45 days after voting en
 a little longer: the newest 14 nightly copies, and up to 30 days off-site if you turn that on, plus
 any time that your cloud storage keeps deleted files in its trash.
 
-Card names are sent to [Scryfall](https://scryfall.com) to find out which are lands. Nothing else
-leaves the bot except what it posts on Discord, and off-site backups if you turn them on.
+Card names are sent to [Scryfall](https://scryfall.com) to find out which are lands and to get links to
+their pictures, which Discord loads from there. Nothing else leaves the bot except what it posts on
+Discord, and off-site backups if you turn them on.
 
 ## On a Raspberry Pi (optional)
 
@@ -100,6 +101,14 @@ The bot itself doesn't use AI: hands are dealt by ordinary random shuffles.
 
 Contributions are welcome, including ones made with AI. If you used AI, please say so in your pull
 request, ideally with the tool and model.
+
+## Card pictures
+
+mulligan-bot is unofficial Fan Content permitted under the
+[Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not approved/endorsed by
+Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
+
+The pictures come from [Scryfall](https://scryfall.com), which is not connected to this bot either.
 
 ## Licence
 

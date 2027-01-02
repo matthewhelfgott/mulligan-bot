@@ -49,6 +49,7 @@ from tests.fakes import (
     make_forum,
     press,
     said,
+    title_of,
 )
 
 
@@ -278,7 +279,7 @@ async def test_the_sideboarding_form_shows_the_matchup_and_the_deck(bot):
 
 
 async def test_the_sideboarding_form_has_spells_and_lands_in_columns(bot):
-    bot.store.save_cards({"plains": (True, False), "get lost": None}, 0)
+    bot.store.save_cards({"plains": (True, False, ""), "get lost": None}, 0)
     expected = (
         "**Main deck (60)**\n```\n"
         "Spells (8)         Lands (52)\n"
@@ -490,11 +491,12 @@ async def test_hands_list_lands_first_and_match_their_size(bot):
     await bot.poster.post(set_id)
     colors = {"7": 0x78B159, "6": 0xFDCB58, "5": 0xDD2E44}
     for m in bot.channel.threads[0].messages:
-        if "Hand" in m.embeds[0].title:
-            cards = m.embeds[0].description.split("\n")
+        if not m.embeds:
+            box = m.kw["view"].to_components()[0]
+            cards = [card["label"] for card in box["components"][1]["items"]]
             assert len(cards) == 7
-            assert cards == sorted(cards, key=lambda c: c != "- Plains")
-            assert m.embeds[0].color.value == colors[m.embeds[0].title[2]]
+            assert cards == sorted(cards, key=lambda c: c != "Plains")
+            assert box["accent_color"] == colors[title_of(m)[2]]
 
 
 @pytest.mark.parametrize("n", [1, 2, 4, 9])
@@ -691,7 +693,8 @@ async def voting(bot):
 
 
 class HandMessage:
-    """One hand's message, changed by whoever presses its buttons."""
+    """One hand's message, changed by whoever presses its buttons. In the older format, which hands
+    posted before the new one keep. `tests/test_hand.py` has the new one."""
 
     def __init__(self, bot, thread_id):
         self.bot, self.thread_id = bot, thread_id
@@ -700,7 +703,7 @@ class HandMessage:
     async def press(self, button, user):
         it = press(self.bot, user_id=user, channel_id=self.thread_id)
         rows = [SimpleNamespace(children=self.view.children)] if self.view else []
-        it.message = SimpleNamespace(embeds=[copy.deepcopy(self.embed)], components=rows)
+        it.message.embeds, it.message.components = [copy.deepcopy(self.embed)], rows
         await button.callback(it)
         it.response.edit_message.assert_not_called()
         if call := it.edit_original_response.call_args:
@@ -777,7 +780,7 @@ async def test_changing_a_shown_vote_twice_quickly_ends_with_the_last_one(bot):
 
     async def cast(keep):
         it = press(bot, user_id=1, channel_id=thread)
-        it.message = SimpleNamespace(embeds=[copy.deepcopy(as_pressed)], components=[])
+        it.message.embeds = [copy.deepcopy(as_pressed)]
 
         async def edit(*, embed, view):
             await asyncio.sleep(0.01)
@@ -1107,7 +1110,7 @@ async def test_voting_ends_on_time_with_a_quiet_summary(bot):
     assert "Voting ended" in thread.messages[0].embeds[0].description
     assert bot.store.get(set_id).status == "closed" and bot.store.next_end() is None
     for message in posts:
-        check_embed(message.embeds[0])
+        check_message(message)
 
 
 async def test_votes_ended_while_the_bot_was_off_are_closed_at_start(bot):
@@ -1515,7 +1518,7 @@ async def test_more_hands_continue_the_numbers_and_the_vote(bot):
     assert "still posting" in said(await thread_press(bot, "more", set_id))
     await bot.poster.post(set_id)
     messages = bot.channel.threads[0].messages
-    new = [m.embeds[0].title for m in messages[9:]]
+    new = bot.channel.threads[0].titles[9:]
     assert [t.split("Hand ")[1][:2] for t in new[:4]] == ["04", "05", "06", "07"]
     assert new[4:] == ["That's every hand"]
     old = messages[8]
@@ -1541,7 +1544,7 @@ async def test_a_closed_set_opens_again_and_gets_a_second_full_summary(bot):
     await bot.poster.post(set_id)
     titles = bot.channel.threads[0].titles
     assert titles.count("Results: postboard") == 2 and titles.count("Postboard list (60)") == 1
-    last = [m for m in bot.channel.threads[0].messages if "v GW" in (m.embeds[0].title or "")][-1]
+    last = [m for m in bot.channel.threads[0].messages if "v GW" in (title_of(m) or "")][-1]
     assert last.embeds[0].description.startswith("**7 hands")
     bot.closer.stop()
 
@@ -1809,7 +1812,7 @@ async def test_the_biggest_summary_fits(bot):
     await bot.poster.post(s.id)
     assert len(bot.channel.threads[0].messages) == 37
     for message in bot.channel.threads[0].messages:
-        check_embed(message.embeds[0])
+        check_message(message)
     bot.closer.stop()
 
 
@@ -1844,7 +1847,30 @@ async def test_long_names_fit_in_every_post(bot):
     set_id, _ = await created(bot, deck_name="*" * 60, opponent="_" * 60)
     await bot.poster.post(set_id)
     for message in bot.channel.threads[0].messages:
+        check_message(message)
+
+
+def check_message(message):
+    if message.embeds:
         check_embed(message.embeds[0])
+    else:
+        check_hand(message.kw["view"])
+
+
+def check_hand(view):
+    """Discord's limits for the format with folding cards. Labels may or may not count as text."""
+    sent, parts, room = view.to_components(), 0, 0
+    todo = list(sent)
+    while todo:
+        part = todo.pop()
+        parts += 1
+        room += len(part.get("content", ""))
+        todo += part.get("components", [])
+        for item in part.get("items", []) if part["type"] == 24 else []:
+            assert 1 <= len(item["label"]) <= 100
+            room += len(item["label"])
+            todo += item["components"]
+    assert parts <= 40 and room <= 4000
 
 
 def check_embed(embed):
@@ -1928,7 +1954,9 @@ def test_a_card_is_a_land_if_its_front_is():
         ],
     }
     land, spell, either = (True, False), (False, False), (False, True)
-    assert match_up(asked, reply) == {"a": either, "b": land, "c": land, "d": spell, "nope": None}
+    found = match_up(asked, reply)
+    assert found.pop("nope") is None
+    assert {k: v[:2] for k, v in found.items()} == {"a": either, "b": land, "c": land, "d": spell}
 
 
 async def test_a_spell_with_a_land_on_its_back_keeps_a_hand_without_lands(bot):
@@ -2347,7 +2375,7 @@ async def test_a_lost_reply_is_never_taken_for_another_sets_hand(bot):
     by_id = {m.id: m for m in post.messages}
     for set_id in (first, second):
         for hand in bot.store.results(set_id):
-            vote = by_id[hand.message_id].kw["view"].children[0]
+            vote = by_id[hand.message_id].kw["view"].children[1].children[0]
             assert vote.hand_id == hand.id
     bot.closer.stop()
 

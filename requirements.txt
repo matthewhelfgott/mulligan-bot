@@ -1,1 +1,1 @@
-discord.py>=2.7,<3
+discord.py>=2.7,<2.8  # bot/hand.py adds a component that this version doesn't know

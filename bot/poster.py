@@ -10,11 +10,13 @@ import asyncio
 import logging
 import time
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING
 
 import aiohttp
 import discord
 
+from bot.hand import show
 from bot.panel import set_check
 from bot.permissions import is_forum
 from bot.results import (
@@ -26,8 +28,8 @@ from bot.results import (
     summary_view,
 )
 from bot.resume import resume_view
-from bot.text import hand_embed, intro_embed, post_list_embed, pre_list_embed
-from bot.voting import vote_view
+from bot.text import intro_embed, post_list_embed, pre_list_embed
+from bot.voting import draw_hand, vote_id
 from engine.deal import Board
 from engine.setup import Check
 from storage.store import MulliganSet, Post
@@ -159,19 +161,24 @@ class Poster:
         unsent = store.unsent(s.id)
         unsaved = await self._unsaved(thread, s) if unsent else []
         for post in unsent:
-            embed, view = self._content(s, post, check, lands)
+            embed, view = (None, None) if post.hand else self._content(s, post, check, lands)
             if post.kind == "closing":
                 # Not earlier: an archived thread refuses edits until something is posted in it.
                 await self._retire_closing(thread, s)
-            found = next((m for m in unsaved if _same(m, embed, view)), None)
+            found = next((m for m in unsaved if _same(m, post, embed, view)), None)
             if found is not None:
                 unsaved.remove(found)
                 message_id = found.id
             else:
-                extra = {"view": view} if view else {}
                 # Discord drops a repeated nonce. At most 25 characters.
-                nonce = f"{thread.id:x}-{post.id:x}"
-                message = await thread.send(embed=embed, silent=True, nonce=nonce, **extra)
+                send = partial(thread.send, silent=True, nonce=f"{thread.id:x}-{post.id:x}")
+                if post.hand:
+                    message = await show(
+                        partial(draw_hand, self.bot, s, post.hand_id, post.hand),
+                        lambda v, send=send: send(view=v),
+                    )
+                else:
+                    message = await send(embed=embed, **({"view": view} if view else {}))
                 message_id = message.id
             store.sent(post.id, message_id)
         self._retries.pop(s.id, None)
@@ -215,8 +222,6 @@ class Poster:
     def _content(
         self, s: MulliganSet, post: Post, check: Check, lands: dict[str, bool]
     ) -> tuple[discord.Embed, discord.ui.View | None]:
-        if post.hand:
-            return hand_embed(post.hand, s.opponent, lands), vote_view(post.hand_id)
         if post.kind == "intro":
             return self._intro(s), None
         if post.kind == "pre_list":
@@ -295,7 +300,7 @@ class Poster:
         return [
             message
             async for message in thread.history(limit=200, after=after, oldest_first=False)
-            if message.author.id == me and message.embeds and message.id not in saved
+            if message.author.id == me and message.id not in saved
         ]
 
     async def _pause(self, set_id: int, why: str) -> None:
@@ -333,13 +338,22 @@ class Poster:
             log.warning("Could not tell the owner of set %d: %s", s.id, text)
 
 
-def _same(message: discord.Message, embed: discord.Embed, view: discord.ui.View | None) -> bool:
+def _same(
+    message: discord.Message,
+    post: Post,
+    embed: discord.Embed | None,
+    view: discord.ui.View | None,
+) -> bool:
     """Whether a message is this post. Another set in the thread can use the same titles, but
     never the same buttons."""
+    ids = [getattr(item, "custom_id", None) for row in message.components for item in row.children]
+    if post.hand:
+        return vote_id(post.hand_id, True) in ids
+    if not message.embeds:
+        return False
     old = message.embeds[0]
     if old.title != embed.title:
         return False
     if view is None:
         return (old.description or "").split() == (embed.description or "").split()
-    ids = [getattr(item, "custom_id", None) for row in message.components for item in row.children]
     return view.children[0].custom_id in ids
