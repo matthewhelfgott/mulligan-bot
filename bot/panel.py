@@ -726,15 +726,25 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         s = await own_draft(interaction, set_id)
         if s is None:
             return
-        values = count_values(Board.PRE, counts)
-        # Postboard can have its own sizes, so only new sizes replace those, not just a new name.
-        if s.board_text.strip() and counts != self.shown:
-            values |= count_values(Board.POST, counts)
+        values = {}
+        if self.set_id is not None and self._same_sizes():
+            problems = []  # only the names changed. Postboard can have its own sizes, which stay
+        else:
+            values = count_values(Board.PRE, counts)
+            if s.board_text.strip() and counts != self.shown:
+                values |= count_values(Board.POST, counts)
         store.edit_draft(set_id, deck_name=deck, opponent=opponent, **values)
         if problems:
             await show_next(interaction, store.get(set_id), problems)
         else:
             await refresh(interaction, set_id)
+
+    def _same_sizes(self) -> bool:
+        """Whether the boxes are as they were shown."""
+        try:
+            return read_counts(*self.sizes()) == self.shown
+        except ValueError:
+            return False
 
     @staticmethod
     def _start(interaction: discord.Interaction, deck: str, opponent: str) -> int:

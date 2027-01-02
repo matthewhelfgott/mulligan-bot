@@ -22,8 +22,8 @@ The message after it also has a menu, **Use a recent deck**, if there are any: s
 The sizes are on the first page because people missed that they could choose them on the panel. The
 message after it has **Add decklist**, **Back** and **Cancel**. A number that can't be used is replaced
 by its usual one, and the message then says so and has **Fix page 1** instead. If there are no hands or
-more than 30, all three boxes go back to the usual numbers. Sending page 1 again changes the postboard hands
-only if its sizes changed, as postboard can have its own.
+more than 30, all three boxes go back to the usual numbers. Sending page 1 again with
+the same sizes only changes the names. With other sizes, they are used for both boards again.
 
 **Page 2:**
 
