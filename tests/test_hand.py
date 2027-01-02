@@ -131,14 +131,14 @@ async def test_names_cannot_add_links_mentions_or_formatting(bot):
     await hand.press(VoteButton(hand.id, True), 3)
     for show in (False, True):
         await hand.press(ShowVotesButton(hand.id, show), 3)
-        assert "\\[c\\](https\\://e.example)" in hand.votes and "\\*x\\*" in hand.votes
+        assert "\\[c\\](https\\://e\\.example)" in hand.votes and "\\*x\\*" in hand.votes
         assert "\\# \\<\\@5\\> \\<t\\:0\\:R\\> \\@everyone" in hand.votes
     cards = ["<@5>", "https://e.example", *["Opt"] * 5]
     bot.conn.execute("UPDATE hands SET cards = ?", (json.dumps(cards),))
     bot.store.vote(hand.id, 4, "Bob", True, 1, cards[:2])
     await hand.press(VoteButton(hand.id, True), 3)
-    assert "⬇️ \\<\\@5\\> · https\\://e.example" in hand.votes
-    assert inert("a\nb - c #1") == "a b - c #1"
+    assert "⬇️ \\<\\@5\\> · https\\://e\\.example" in hand.votes
+    assert inert("a\nb - c #1") == "a b - c #1" and inert("7. Bob") == "7\\. Bob"
 
 
 async def test_many_long_names_fit_and_nobody_is_cut_in_half(bot):
