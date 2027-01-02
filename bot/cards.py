@@ -15,7 +15,7 @@ from storage.store import Store
 log = logging.getLogger(__name__)
 URL = "https://api.scryfall.com/cards/collection"
 NAMED_URL = "https://api.scryfall.com/cards/named"
-HEADERS = {"User-Agent": "mulligan-bot/0.2.0", "Accept": "application/json"}
+HEADERS = {"User-Agent": "mulligan-bot/0.3.0", "Accept": "application/json"}
 PER_REQUEST = 75  # Scryfall's limit
 MAX_SINGLE = 15  # names looked up one by one, at most, in one go
 GAP_S = 0.5  # between requests
