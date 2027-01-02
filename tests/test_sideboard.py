@@ -103,6 +103,19 @@ def test_sizes_after_sideboarding(deck, text, problems):
     assert post.problems == [] and post.size_problems == problems
 
 
+def test_too_few_cards_left_for_a_hand():
+    deck = read_decklist("40 Plains\nSideboard\n9 Opt")
+    assert read_postboard(deck, "-33 Plains").ok
+    [problem] = read_postboard(deck, "-34 Plains").problems
+    assert problem == "6 cards after sideboarding: 0 in, 34 out. A hand needs at least 7."
+
+
+def test_a_list_read_as_too_large_a_sideboard_is_one_problem():
+    post = read_postboard(read_decklist("60 Plains"), "40 Plains\n\n21 Opt")
+    assert len(post.size_problems) == 1 and "21 cards" in post.size_problems[0]
+    assert not any("after sideboarding" in w for w in post.warnings)
+
+
 def test_too_many_cards_in():
     post = read_postboard(read_decklist("60 Plains"), "+191 Opt")
     assert post.problems == ["251 cards after sideboarding: 191 in, 0 out. The limit is 250."]

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from engine.decklist import (
     DECK_MIN,
+    HAND,
     MAIN_LIMIT,
     SIDEBOARD_MAX,
     CardLine,
@@ -73,6 +74,10 @@ def _check_sizes(deck: Decklist, post: Postboard) -> None:
     after = f"{size} card{'s' if size != 1 else ''} after sideboarding: {swaps}"
     if count(post.main) > MAIN_LIMIT and came > went:
         post.problems.append(f"{after} The limit is {MAIN_LIMIT}.")
+    elif count(post.main) < HAND:
+        post.problems.append(f"{after} A hand needs at least {HAND}.")
+    elif post.size_problems:
+        pass  # the list's sideboard is too large, so these numbers are likely wrong too
     elif size < DECK_MIN <= deck.size:
         post.size_problems.append(f"{after} The main deck needs at least {DECK_MIN}.")
     elif came != went and (size > DECK_MIN or deck.size < DECK_MIN):

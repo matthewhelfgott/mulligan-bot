@@ -81,8 +81,8 @@ panel.
 ### Checks before Create is allowed
 - The list was read, and any skipped lines are shown.
 - The deck follows the rules: at least 60 cards in the main deck and at most 15 in the sideboard, before
-  and after sideboarding. Anything else is a block. More than 60 is a warning, except with a commander.
-  A commander counts as part of the main deck here. 40-card Limited decks aren't supported.
+  and after sideboarding. Anything else is a block. More than 60 is a warning. A commander
+  counts as part of the main deck here, and with one, only sideboarding that changes the size is a warning. 40-card Limited decks aren't supported.
 - Sets that were posted before these rules were checked keep working, also for **Deal more hands**. Only
   sideboarding that can still be changed is checked.
 - At most 250 cards in the main deck, which leaves room for Battle of Wits decks, and 200 lines in the

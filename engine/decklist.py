@@ -19,6 +19,7 @@ _MAYBE_CUT = MAX_LENGTH - 10  # Discord may trim spaces after cutting
 DECK_NAME_MAX = 100
 HAND = 7
 DECK_MIN = 60  # a commander counts too. Limited isn't supported
+COMMANDERS_MAX = 2
 LIMITED_DECK = 40
 WHOLE_DECKS = (DECK_MIN, 80, 100)  # 80: Yorion, 100: Commander
 SIDEBOARD_MAX = 15
@@ -131,8 +132,10 @@ class Decklist:
 
     @property
     def size(self) -> int:
-        """What the rules count as the deck: 59 cards and a commander are 60."""
-        return self.main_count + count(self.commander)
+        """What the rules count as the deck: 59 cards and a commander are 60. More than two
+        commanders are a main deck without a heading, which isn't dealt."""
+        commanders = count(self.commander)
+        return self.main_count + (commanders if commanders <= COMMANDERS_MAX else 0)
 
     @property
     def can_deal(self) -> bool:
@@ -155,8 +158,16 @@ class Decklist:
         problems = []
         if self.size < DECK_MIN:
             cards = f"{self.size} card{'s' if self.size != 1 else ''}"
-            cards += " with the commander" if self.commander else ""
-            problems.append(f"The main deck has {cards}. It needs at least {DECK_MIN}.")
+            commanders = count(self.commander)
+            hint = ""
+            if commanders > COMMANDERS_MAX:
+                hint = (
+                    f" {commanders} cards were read as the commander. Put a line saying Deck "
+                    "between the commander and the main deck."
+                )
+            elif commanders:
+                cards += " with the commander"
+            problems.append(f"The main deck has {cards}. It needs at least {DECK_MIN}.{hint}")
         if problem := self.sideboard_problem():
             problems.append(problem)
         return problems
@@ -166,10 +177,11 @@ class Decklist:
             return None
         text = f"The sideboard has {self.sideboard_count} cards. The limit is {SIDEBOARD_MAX}."
         if self.guessed_sideboard:
+            deck = " and put a line saying Deck above it" if self.commander else ""
             text += (
                 " There is no Sideboard heading, so the cards after a blank line were read as the "
-                "sideboard. If they are in the main deck, remove the blank lines. Otherwise, put a "
-                "line saying Sideboard above the right cards."
+                f"sideboard. If they are in the main deck, remove the blank lines in it{deck}. "
+                "Otherwise, put a line saying Sideboard above the right cards."
             )
         elif self.size < DECK_MIN:
             text += " If some are in the main deck, put a line saying Deck above those."
