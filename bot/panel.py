@@ -691,6 +691,7 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
     def __init__(self, s: MulliganSet | None = None) -> None:
         super().__init__()
         self.set_id = s.id if s else None
+        self.shown = s.pre if s else HandCounts(DEFAULT_HANDS)
         self.deck = text_field(
             "Your deck's name",
             s.deck_name if s else "",
@@ -706,7 +707,7 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         self.add_item(self.deck)
         self.add_item(self.opponent)
         self.add_sizes(
-            s.pre if s else HandCounts(DEFAULT_HANDS),
+            self.shown,
             "Used for preboard, and again for postboard if you add sideboarding. "
             f"At most {MAX_PER_BATCH} hands in total.",
         )
@@ -726,7 +727,8 @@ class NewSetForm(SizesForm, title="New set: page 1 of 2"):
         if s is None:
             return
         values = count_values(Board.PRE, counts)
-        if s.board_text.strip():
+        # Postboard can have its own sizes, so only new sizes replace those, not just a new name.
+        if s.board_text.strip() and counts != self.shown:
             values |= count_values(Board.POST, counts)
         store.edit_draft(set_id, deck_name=deck, opponent=opponent, **values)
         if problems:
