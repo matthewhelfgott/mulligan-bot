@@ -7,6 +7,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from engine.decklist import (
+    DECK_MIN,
+    HAND,
+    MAIN_LIMIT,
+    SIDEBOARD_MAX,
     CardLine,
     Decklist,
     card_key,
@@ -44,21 +48,59 @@ class Postboard:
     ins: list[CardLine] = field(default_factory=list)
     outs: list[CardLine] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # each of these stops the set
+    # What the rules don't allow. These stop a new set, but not one that was posted before.
+    size_problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     filled_in: list[tuple[str, str]] = field(default_factory=list)  # short names, full names
 
     @property
     def ok(self) -> bool:
+        """Whether `main` is what was meant. Its size may still be wrong."""
         return not self.problems
 
 
 def read_postboard(deck: Decklist, text: str) -> Postboard:
     """Read either form. Text with no signs and no In or Out headings is a full list."""
+    post = _read(deck, text)
+    if post.ok:
+        _check_sizes(deck, post)
+    return post
+
+
+def _check_sizes(deck: Decklist, post: Postboard) -> None:
+    """The rules for after sideboarding. They don't say that as many cards go in as out."""
+    came, went = count(post.ins), count(post.outs)
+    size, swaps = deck.size + came - went, f"{came} in, {went} out."
+    after = f"{size} card{'s' if size != 1 else ''} after sideboarding: {swaps}"
+    if count(post.main) > MAIN_LIMIT and came > went:
+        post.problems.append(f"{after} The limit is {MAIN_LIMIT}.")
+    elif count(post.main) < HAND:
+        post.problems.append(f"{after} A hand needs at least {HAND}.")
+    elif post.size_problems:
+        pass  # the list's sideboard is too large, so these numbers are likely wrong too
+    elif size < DECK_MIN <= deck.size:
+        post.size_problems.append(f"{after} The main deck needs at least {DECK_MIN}.")
+    elif came != went and (size > DECK_MIN or deck.size < DECK_MIN):
+        # As many in as out changes nothing, and the deck's own size was already pointed out.
+        post.warnings.insert(0, after)
+    side = deck.sideboard_count + went - came
+    # Not as well as another size: that is usually the same mistake.
+    if not post.size_problems and 0 < deck.sideboard_count <= SIDEBOARD_MAX < side:
+        post.size_problems.append(
+            f"The sideboard has {side} cards after sideboarding: {swaps} The limit is "
+            f"{SIDEBOARD_MAX}."
+        )
+
+
+def _read(deck: Decklist, text: str) -> Postboard:
     swaps = _read_swaps(text)
     if swaps is not None:
         return _apply(deck, *swaps)
     full = read_decklist(text)
-    post = Postboard(warnings=full.warnings())
+    post = Postboard(warnings=full.warnings(sizes=False))
+    # If the decklist's own sideboard is too large, that was already said, or the set is an old one.
+    if deck.sideboard_count <= SIDEBOARD_MAX and (problem := full.sideboard_problem()):
+        post.size_problems.append(problem)
     if full.too_big:
         post.main = full.main
         post.problems += full.over_limits("postboard list", "postboard list")
@@ -67,8 +109,7 @@ def read_postboard(deck: Decklist, text: str) -> Postboard:
     if sideboard_only or (full.can_deal and full.main_count * 2 < deck.main_count):
         size = full.main_count + (full.sideboard_count if sideboard_only else 0)
         post.main = full.main
-        # The size is the problem here, so it isn't a warning as well.
-        post.warnings = [w for w in post.warnings if not w.startswith("The main deck has")]
+        post.size_problems.clear()  # all of it is in the wrong box
         if size * 2 < deck.main_count:
             reason = f"That is only {size} card{'s' if size != 1 else ''}, and the main deck has "
             reason += f"{deck.main_count}."
@@ -166,7 +207,6 @@ def _apply(
     main = {card_key(c.name): c for c in deck.main}
     side = {card_key(c.name): c for c in deck.sideboard}
 
-    asked_in, asked_out = count(ins), count(outs)
     outs = _resolve(outs, deck.main, "main deck", post, elsewhere=("sideboard", deck.sideboard))
     if side:
         ins = _resolve(ins, deck.sideboard, "sideboard", post, elsewhere=("main deck", deck.main))
@@ -196,10 +236,6 @@ def _apply(
         post.ins.append(CardLine(card.quantity, name))
         main[key] = CardLine((have.quantity if have else 0) + card.quantity, name)
 
-    if asked_in != asked_out:
-        post.problems.append(
-            f"{asked_in} card{'s' if asked_in != 1 else ''} in but {asked_out} out."
-        )
     if not side and ins:
         post.warnings.append(_UNCHECKED)
     post.main = [c for c in main.values() if c.quantity]

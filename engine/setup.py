@@ -33,10 +33,8 @@ def check_setup(deck_text: str, board_text: str, pre: HandCounts, post: HandCoun
     problems, warnings = [], []
     if _LINK.match(deck_text):
         problems.append(LINK_HELP)
-    elif not deck.can_deal:
-        problems.append(f"The main deck has {deck.main_count} cards. A hand needs at least 7.")
-        warnings += deck.warnings()[1:] if deck.main_count == 0 else deck.warnings()
     else:
+        problems += deck.size_problems()
         warnings += deck.warnings()
     problems += deck.over_limits()
 
@@ -48,7 +46,7 @@ def check_setup(deck_text: str, board_text: str, pre: HandCounts, post: HandCoun
             postboard = Postboard(problems=[LINK_HELP])
         else:
             postboard = read_postboard(deck, board_text)
-        problems += [f"Sideboarding: {p}" for p in postboard.problems]
+        problems += [f"Sideboarding: {p}" for p in postboard.problems + postboard.size_problems]
         warnings += [f"Postboard: {w}" for w in postboard.warnings]
     elif post.total:
         problems.append("Postboard hands need sideboarding: ins and outs, or a postboard list.")

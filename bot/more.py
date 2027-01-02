@@ -167,7 +167,8 @@ async def offer(
         if check.postboard is None:
             mistakes = ["Postboard hands need sideboarding: ins and outs, or a list."]
         else:
-            mistakes = check.postboard.problems
+            # A set from before the rules were checked keeps working, as its list can't be changed.
+            mistakes = check.postboard.problems + ([] if settled else check.postboard.size_problems)
             if mistakes and settled:  # accepted by an older version
                 mistakes = [
                     "This set's sideboarding can't be used any more, and it can't be changed once "

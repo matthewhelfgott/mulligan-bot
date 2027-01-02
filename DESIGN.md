@@ -80,13 +80,16 @@ panel.
 
 ### Checks before Create is allowed
 - The list was read, and any skipped lines are shown.
-- Deck size is shown. Anything but 60 cards, or a sideboard over 15, is a warning. Fewer than 7
-  cards is a block.
-- At most 250 cards in the main deck, 100 in the sideboard and 200 lines in the paste, not counting
-  blank ones. A full postboard list has the same limits. This leaves room for Battle of Wits decks and
-  Limited card pools.
-- Outs are in the main deck, ins are in the sideboard (if one was given), with enough copies of each,
-  and the two counts match. A full postboard list can't have more of a card than the main deck and
+- The deck follows the rules: at least 60 cards in the main deck and at most 15 in the sideboard, before
+  and after sideboarding. Anything else is a block. More than 60 is a warning. A commander
+  counts as part of the main deck here, and with one, only sideboarding that changes the size is a warning. 40-card Limited decks aren't supported.
+- Sets that were posted before these rules were checked keep working, also for **Deal more hands**. Only
+  sideboarding that can still be changed is checked.
+- At most 250 cards in the main deck, which leaves room for Battle of Wits decks, and 200 lines in the
+  paste, not counting blank ones. A postboard deck has the same limits.
+- Outs are in the main deck, ins are in the sideboard (if one was given), with enough copies of each.
+  The two counts don't have to match, but if they don't and the deck gets more than 60 cards, the
+  warning says both. A full postboard list can't have more of a card than the main deck and
   sideboard together. Without a sideboard these can't be checked, and the panel says so.
 - Any line of the ins and outs that isn't understood is a block. In a decklist it is a warning.
 - A full postboard list with less than half as many cards as the main deck, or with all its cards under

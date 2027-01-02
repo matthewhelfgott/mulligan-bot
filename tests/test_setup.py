@@ -30,7 +30,19 @@ def test_a_good_setup():
         ({"deck": " <https://archidekt.com/decks/1>\n"}, "That's a link"),
         ({"deck": "hello"}, "0 cards"),
         ({"deck": "Fire/Ice"}, "0 cards"),
-        ({"deck": "6 Opt"}, "6 cards"),
+        ({"deck": "6 Opt"}, "6 cards. It needs at least 60."),
+        ({"deck": "59 Opt"}, "The main deck has 59 cards. It needs at least 60."),
+        ({"deck": "Commander\n1 Jace\nDeck\n58 Opt"}, "59 cards with the commander. It needs"),
+        ({"deck": "60 Plains\nSideboard\n16 Opt"}, "The sideboard has 16 cards. The limit is 15."),
+        ({"deck": "40 Plains\n\n41 Opt"}, "remove the blank lines in it. Otherwise"),
+        (
+            {"deck": "Commander\n1 Boss\n99 Opt"},
+            "0 cards. It needs at least 60. 100 cards were read",
+        ),
+        ({"deck": "Commander\n1 Boss\n9 Opt\n\n55 Plains"}, "55 cards. It needs at least 60. 10"),
+        ({"deck": "Commander\n1 Boss\n\n60 Opt\n\n39 Plains"}, "saying Deck above it"),
+        ({"deck": "15 Plains\nSideboard\n60 Opt"}, "put a line saying Deck above those"),
+        ({"board": "-1 Plains"}, "Sideboarding: 59 cards after sideboarding: 0 in, 1 out. "),
         ({"deck": "250 Plains\n1 Opt"}, "The main deck has 251 cards. The limit is 250."),
         ({"deck": "60 Plains\nSideboard\n101 Opt"}, "The sideboard has 101 cards."),
         ({"deck": "huh\n" * 201}, "201 lines"),
@@ -50,6 +62,49 @@ def test_a_good_setup():
 )
 def test_problems(kw, words):
     assert words in " ".join(check(**kw).problems)
+
+
+@pytest.mark.parametrize(
+    ("kw", "warnings"),
+    [
+        ({"deck": "60 Plains\nSideboard\n15 Opt"}, []),
+        ({"deck": "61 Plains\nSideboard\n9 Opt"}, ["The main deck has 61 cards, more than 60."]),
+        (
+            {"deck": "75 Plains"},
+            [
+                "The main deck has 75 cards, more than 60. If some are the sideboard, put a line "
+                "saying Sideboard above them."
+            ],
+        ),
+        (
+            {"board": "-1 Plains\n+2 Opt"},
+            ["Postboard: 61 cards after sideboarding: 2 in, 1 out."],
+        ),
+        (
+            {"deck": "61 Plains\nSideboard\n9 Opt", "board": "-2 Plains\n+1 Opt"},  # back to 60
+            ["The main deck has 61 cards, more than 60."],
+        ),
+        (
+            {"deck": "61 Plains\nSideboard\n9 Opt", "board": "-1 Plains\n+1 Opt"},
+            ["The main deck has 61 cards, more than 60."],
+        ),
+        (
+            {"deck": "Commander\n1 Jace\n\nDeck\n99 Plains"},  # its size says nothing
+            ["Not dealt, because it is the commander: 1 Jace."],
+        ),
+        (
+            {"deck": "Commander\n1 Jace\n\nDeck\n59 Plains"},
+            ["Not dealt, because it is the commander: 1 Jace."],
+        ),
+    ],
+)
+def test_sizes_that_do_not_stop_a_set(kw, warnings):
+    c = check(**kw)
+    assert c.problems == [] and c.warnings == warnings
+
+
+def test_the_advice_for_a_commander_deck_in_groups_works():
+    assert check(deck="Commander\n1 Boss\n\nDeck\n60 Opt\n39 Plains").problems == []
 
 
 def test_what_was_not_understood_is_shown_even_with_no_cards():

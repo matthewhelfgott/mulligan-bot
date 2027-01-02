@@ -142,7 +142,7 @@ def test_the_tidied_text_reads_back_the_same():
         assert (again.main, again.sideboard, again.name) == (deck.main, deck.sideboard, deck.name)
 
 
-def test_limited_decks():
+def test_a_list_from_before_the_rules_is_still_read_the_same():
     assert counts("17 Island\n23 Opt\n\n1 Negate\n40 Duress") == (40, 41)
 
 
@@ -276,9 +276,6 @@ def test_a_paste_at_the_forms_limit_warns():
         ("251 Plains", ["The main deck has 251 cards. The limit is 250."]),
         ("60 Opt\n300 Plains", ["The main deck has 360 cards. The limit is 250."]),
         ("60 Opt\n999 Plains", ["The main deck has 1059 cards. The limit is 250."]),
-        ("60 Plains\nSideboard\n101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
-        ("60 Plains\nSB: 101 Opt", ["The sideboard has 101 cards. The limit is 100."]),
-        ("60 Plains\n\n150 Opt", ["The sideboard has 150 cards. The limit is 100."]),
         ("\n\n".join(["1 Opt"] * 200), []),  # blank lines don't count
         ("\n".join(["1 Opt"] * 201), ["The decklist has 201 lines. The limit is 200."]),
         ("60 Plains\n" + "huh\n" * 200, ["The decklist has 201 lines. The limit is 200."]),
