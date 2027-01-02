@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import dataclasses
 import gc
 import sqlite3
 import time
@@ -2658,7 +2659,7 @@ async def test_mistakes_come_right_after_the_deck_names(bot):
     texts = text_of(view).split("\n")
     assert texts[:2] == ["### UW Momo v GW Offense", "**⛔ Fix before posting**"]
     assert "Nothing is posted" not in text_of(view) and create_disabled(view)
-    assert rows(view)["Sideboarding"] == "Needs fixing"
+    assert rows(view)["Sideboarding"] == "Needs fixing: 2 out, 1 in"
     assert view.children[0].accent_colour == 0xDD2E44
 
 
@@ -2769,6 +2770,46 @@ async def test_a_list_over_the_limits_is_not_looked_up_or_posted(bot):
     s = draft(bot, deck="60 Plains", board_text="\n".join(f"+1 Card {i}" for i in range(300)))
     await panel.refresh(press(bot), s.id)
     assert bot.store.card_rows(["card 1"]) == {}
+
+
+@pytest.mark.parametrize(
+    ("deck", "swaps"),
+    [
+        ("60 Plains\nSideboard\n9 Opt", "-2 Plains\n+1 Opt"),
+        ("45 Plains\nSideboard\n60 Opt", "-1 Plains\n+1 Opt"),
+    ],
+)
+async def test_sets_from_before_the_rules_can_get_more_hands(bot, monkeypatch, deck, swaps):
+    check = panel.set_check
+    monkeypatch.setattr(panel, "set_check", lambda s: dataclasses.replace(check(s), problems=[]))
+    s = draft(bot, deck=deck, pre_total=1, board_text=swaps, post_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    assert bot.store.get(s.id).status == "voting"
+    for board in ("pre", "post"):
+        it, confirm = await ask_more(bot, s.id, board, "1")
+        assert confirm is not None and "Nothing was added" not in said(it)
+    bot.closer.stop()
+
+
+async def test_new_sideboarding_for_a_posted_set_follows_the_rules(bot):
+    s = draft(bot, deck="60 Plains\nSideboard\n9 Opt", pre_total=1)
+    await button("create", s.id).callback(press(bot))
+    await bot.poster.post(s.id)
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="-2 Plains\n+1 Opt")
+    assert "59 cards after sideboarding: 1 in, 2 out." in said(it) and confirm is None
+    it, confirm = await ask_more(bot, s.id, "post", "1", swaps="-1 Plains\n+2 Opt")
+    assert "61 cards after sideboarding: 2 in, 1 out." in said(it) and confirm is not None
+    bot.closer.stop()
+
+
+async def test_a_deck_against_the_rules_is_not_posted(bot):
+    shown = await start(bot, press(bot), cards="59 Plains\nSideboard\n16 Opt")
+    fix = rows(shown["view"])["⛔ Fix before posting"]
+    assert "59 cards" in fix and "16 cards" in fix and create_disabled(shown["view"])
+    assert rows(shown["view"])["Deck"] == "Needs fixing: 59 cards + 16 sideboard"
+    await button("create", 1).callback(press(bot))
+    assert bot.store.get(1).status == "draft"
 
 
 async def test_more_hands_refuse_a_postboard_list_over_the_limits(bot):

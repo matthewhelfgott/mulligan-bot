@@ -287,7 +287,7 @@ async def test_a_mistake_is_kept_to_fix(bot):
     old = posted(bot)
     form, it = form_of(await pick(bot, draft_id, old)), press(bot)
     await fill(form, it, name=" ", cards="5 Plains\noops", swaps=SWAPS)
-    assert "at least 7" in rows(shown(it)["view"])["⛔ Fix before posting"]
+    assert "It needs at least 60" in rows(shown(it)["view"])["⛔ Fix before posting"]
     s = bot.store.get(draft_id)
     assert s.deck_name == "UW Momo"
     assert form_for("deck", s).cards.component.default == "5 Plains\noops"

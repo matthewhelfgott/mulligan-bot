@@ -51,9 +51,6 @@ def test_the_preboard_deck_is_not_changed():
         ("-1 Opt\n+1 Seam Rip", "Opt is not in the main deck."),
         ("-1 Seam Rip\n+1 Get Lost", "Seam Rip is in the sideboard, not the main deck."),
         ("-1 Get Lost\n+1 Opt", "Opt is not in the sideboard."),
-        ("-1 Get Lost\n+2 Seam Rip", "2 cards in but 1 out."),
-        ("-2 Plains\n+1 Seam Rip", "1 card in but 2 out."),
-        ("-1 Get Lost", "0 cards in but 1 out."),
         ("In:", "There are no cards in or out."),
         ("-1 Get Lost\n+1 Seam Rip\nmaybe Opt?", "Not understood: maybe Opt?."),
         (
@@ -71,6 +68,44 @@ def test_the_preboard_deck_is_not_changed():
 )
 def test_problems(text, problem):
     assert problem in read_postboard(DECK, text).problems
+
+
+@pytest.mark.parametrize(
+    ("deck", "text", "problems"),
+    [
+        ("61 Plains\nSideboard\n9 Opt", "-1 Plains", []),
+        (
+            "61 Plains\nSideboard\n15 Opt",  # 60 cards, but one too many beside them
+            "-1 Plains",
+            ["The sideboard has 16 cards after sideboarding: 0 in, 1 out. The limit is 15."],
+        ),
+        (
+            "60 Plains\nSideboard\n15 Opt",  # one mistake, so one message
+            "-1 Plains",
+            ["59 cards after sideboarding: 0 in, 1 out. The main deck needs at least 60."],
+        ),
+        (
+            "60 Plains\nSideboard\n9 Opt",
+            "58 Plains\n1 Opt\nSideboard\n2 Plains\n8 Opt",
+            ["59 cards after sideboarding: 1 in, 2 out. The main deck needs at least 60."],
+        ),
+        (
+            "60 Plains\nSideboard\n9 Opt",
+            "60 Plains\nSideboard\n16 Opt",
+            ["The sideboard has 16 cards. The limit is 15."],
+        ),
+        ("45 Plains\nSideboard\n60 Opt", "-2 Plains\n+1 Opt", []),  # the deck itself is wrong
+        ("Commander\n1 Jace\nDeck\n59 Plains\nSideboard\n9 Opt", "-1 Plains\n+1 Opt", []),
+    ],
+)
+def test_sizes_after_sideboarding(deck, text, problems):
+    post = read_postboard(read_decklist(deck), text)
+    assert post.problems == [] and post.size_problems == problems
+
+
+def test_too_many_cards_in():
+    post = read_postboard(read_decklist("60 Plains"), "+191 Opt")
+    assert post.problems == ["251 cards after sideboarding: 191 in, 0 out. The limit is 250."]
 
 
 def test_quantities_split_over_two_lines_are_added_before_checking():
@@ -113,12 +148,8 @@ def test_a_pasted_sideboard_is_not_a_postboard_deck():
 
 
 def test_a_full_list_carries_its_warnings():
-    assert (
-        "59 cards"
-        in read_postboard(
-            DECK, "4 Momo, Friendly Flier\n50 Plains\n2 Fire\n3 Practiced Offense"
-        ).warnings[0]
-    )
+    cards = "4 Momo, Friendly Flier\n50 Plains\n2 Fire\n4 Practiced Offense"
+    assert read_postboard(DECK, f"{cards}\nhuh").warnings == ["Not understood: huh."]
     same = read_postboard(DECK, DECK.text())
     assert same.ok and "same as the main deck" in same.warnings[0]
 
@@ -240,7 +271,6 @@ def test_problems_with_names_do_not_change_the_count():
     [
         ("250 Plains\n1 Opt", "The postboard list has 251 cards. The limit is 250."),
         ("60 Opt\n300 Plains", "The postboard list has 360 cards. The limit is 250."),
-        ("60 Plains\nSideboard\n101 Opt", "The sideboard has 101 cards. The limit is 100."),
         ("1 Zzyzx\n" * 201, "The postboard list has 201 lines. The limit is 200."),
     ],
 )

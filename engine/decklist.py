@@ -18,14 +18,11 @@ MAX_LENGTH = 4000  # Discord's limit for a form's text field. A longer paste is 
 _MAYBE_CUT = MAX_LENGTH - 10  # Discord may trim spaces after cutting
 DECK_NAME_MAX = 100
 HAND = 7
-USUAL_DECK = 60
+DECK_MIN = 60  # a commander counts too. Limited isn't supported
 LIMITED_DECK = 40
-WHOLE_DECKS = (USUAL_DECK, 80, 100)  # 80: Yorion, 100: Commander
+WHOLE_DECKS = (DECK_MIN, 80, 100)  # 80: Yorion, 100: Commander
 SIDEBOARD_MAX = 15
-# More than any real deck: Battle of Wits decks have about 240 cards, and a Limited sideboard is the
-# rest of the card pool.
-MAIN_LIMIT = 250
-SIDEBOARD_LIMIT = 100
+MAIN_LIMIT = 250  # more than any real deck: Battle of Wits decks have about 240 cards
 LINE_LIMIT = 200  # in the whole paste, without blank lines
 _QUANTITY_MAX = 999  # "2026 Championship" is not 2026 copies of a card
 
@@ -133,6 +130,11 @@ class Decklist:
         return count(self.sideboard)
 
     @property
+    def size(self) -> int:
+        """What the rules count as the deck: 59 cards and a commander are 60."""
+        return self.main_count + count(self.commander)
+
+    @property
     def can_deal(self) -> bool:
         return self.main_count >= HAND
 
@@ -145,29 +147,50 @@ class Decklist:
         sizes = (
             (f"The {whole} has {self.lines} lines", self.lines, LINE_LIMIT),
             (f"The {main} has {self.main_count} cards", self.main_count, MAIN_LIMIT),
-            (
-                f"The sideboard has {self.sideboard_count} cards",
-                self.sideboard_count,
-                SIDEBOARD_LIMIT,
-            ),
         )
         return [f"{what}. The limit is {limit}." for what, size, limit in sizes if size > limit]
 
-    def warnings(self) -> list[str]:
-        """Things the user should look at before dealing. None of them stops a set."""
+    def size_problems(self) -> list[str]:
+        """What the rules don't allow. Each of these stops a new set."""
+        problems = []
+        if self.size < DECK_MIN:
+            cards = f"{self.size} card{'s' if self.size != 1 else ''}"
+            cards += " with the commander" if self.commander else ""
+            problems.append(f"The main deck has {cards}. It needs at least {DECK_MIN}.")
+        if problem := self.sideboard_problem():
+            problems.append(problem)
+        return problems
+
+    def sideboard_problem(self) -> str | None:
+        if self.sideboard_count <= SIDEBOARD_MAX:
+            return None
+        text = f"The sideboard has {self.sideboard_count} cards. The limit is {SIDEBOARD_MAX}."
+        if self.guessed_sideboard:
+            text += (
+                " There is no Sideboard heading, so the cards after a blank line were read as the "
+                "sideboard. If they are in the main deck, remove the blank lines. Otherwise, put a "
+                "line saying Sideboard above the right cards."
+            )
+        elif self.size < DECK_MIN:
+            text += " If some are in the main deck, put a line saying Deck above those."
+        return text
+
+    def warnings(self, *, sizes: bool = True) -> list[str]:
+        """Things the user should look at before dealing. None of them stops a set. `sizes`: also
+        say that the deck is large."""
         notes = []
         if self.cut_off:
             notes.append(
                 f"The paste is about {MAX_LENGTH} characters, the most a form takes, so its "
                 "end may be missing."
             )
-        if self.main_count != USUAL_DECK and self.main_count <= MAIN_LIMIT:
-            notes.append(f"The main deck has {self.main_count} cards, not {USUAL_DECK}.")
-        if SIDEBOARD_MAX < self.sideboard_count <= SIDEBOARD_LIMIT:
-            notes.append(
-                f"The sideboard has {self.sideboard_count} cards, more than {SIDEBOARD_MAX}."
-            )
-        if self.guessed_sideboard:
+        # A deck with a commander usually has 100 cards, so its size says nothing.
+        if sizes and not self.commander and DECK_MIN < self.main_count <= MAIN_LIMIT:
+            note = f"The main deck has {self.main_count} cards, more than {DECK_MIN}."
+            if not self.sideboard and not self.maybe_sideboard:
+                note += " If some are the sideboard, put a line saying Sideboard above them."
+            notes.append(note)
+        if self.guessed_sideboard and not self.sideboard_problem():  # that says it already
             notes.append(
                 f"There is no Sideboard heading, so the last {self.sideboard_count} cards, "
                 "after a blank line, were read as the sideboard."
@@ -388,8 +411,9 @@ def _sideboard_start(sizes: list[int]) -> int | None:
     if total in WHOLE_DECKS:
         return None  # the whole list is one deck
     before = {i: sum(sizes[:i]) for i in range(1, len(sizes))}
-    fits = [i for i, n in before.items() if n >= USUAL_DECK and total - n <= SIDEBOARD_MAX]
+    fits = [i for i, n in before.items() if n >= DECK_MIN and total - n <= SIDEBOARD_MAX]
     exact = [i for i in fits if before[i] in WHOLE_DECKS]
-    # With no legal sideboard in it, the list may still be a deck and a pool of other cards.
-    pools = [i for size in (USUAL_DECK, LIMITED_DECK) for i, n in before.items() if n == size]
+    # With no legal sideboard in it, the list may still be a deck and too many other cards. New sets
+    # can't have those, but the lists of earlier ones have to be read as they were.
+    pools = [i for size in (DECK_MIN, LIMITED_DECK) for i, n in before.items() if n == size]
     return next(iter(exact + fits + pools), None)

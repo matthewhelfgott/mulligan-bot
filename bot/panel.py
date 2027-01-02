@@ -242,6 +242,8 @@ def render(
             boarding = "Needs fixing"
         else:
             boarding = f"{count(post.outs)} out, {count(post.ins)} in" if swaps else "No changes"
+            if post.size_problems:
+                boarding = f"Needs fixing: {boarding}"
         setting("Sideboarding", boarding, "board")
         if swaps:  # below the row, because Android draws a code block beside a button wrong
             text(swaps)
@@ -251,7 +253,11 @@ def render(
     size = f"{deck.main_count} cards"
     if deck.sideboard:
         size += f" + {deck.sideboard_count} sideboard"
-    setting("Deck", size if deck.can_deal else "Needs fixing", "deck")
+    if not deck.can_deal:
+        size = "Needs fixing"
+    elif deck.size_problems() or deck.too_big:
+        size = f"Needs fixing: {size}"
+    setting("Deck", size, "deck")
     setting(*_names_and_place(bot, s, channel), "names")
     if filled_in or please:
         box.add_item(discord.ui.Separator())
