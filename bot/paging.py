@@ -12,7 +12,7 @@ from collections.abc import Sequence
 
 import discord
 
-from bot.text import bottom_line, by_choice, by_name, cards_line, plain, voter_names
+from bot.text import bottom_line, by_choice, by_name, cards_line, inert, voter_names
 from bot.ui import Pressable, reply
 from engine.deal import Lands
 from engine.titles import MARKS, short_title
@@ -233,7 +233,7 @@ def _some(names: Sequence[str], between: str = ", ") -> str:
     """As many names as fit, and how many more there are."""
     text = ""
     for i, name in enumerate(names):
-        piece = (between if i else "") + plain(name)
+        piece = (between if i else "") + inert(name)
         if len(text) + len(piece) > NAMES_MAX:
             return f"{text} …and {len(names) - i} more"
         text += piece

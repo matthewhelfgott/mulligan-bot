@@ -30,7 +30,7 @@ def inert(text: str) -> str:
 
 
 def plain(text: str) -> str:
-    """User text without formatting. Mentions never work: the bot allows none."""
+    """User text without formatting. Links and mentions can still show, but nobody is pinged."""
     return discord.utils.escape_markdown(" ".join(text.split()))
 
 
