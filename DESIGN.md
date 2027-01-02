@@ -52,8 +52,14 @@ Each line has the deck's name, the matchup, who started that set if they voted i
 
 ### The panel
 
-**The setup panel** shows everything after page 2, with a button to change each part. Preboard and postboard
-hands have separate buttons, since one form can't hold both. The decklist can be corrected here too.
+**The setup panel** shows everything after page 2. Each setting has a **Change** button beside it, so that it's
+clear what a button changes. Preboard and postboard hands have separate buttons, since one form can't hold both.
+
+- From top to bottom: the deck names, the hands, the sideboarding, the deck, then the names with the voting time.
+  Without sideboarding, the postboard row says that those hands are optional and has **Add sideboarding**.
+- With a mistake, the box turns red, and **Fix before posting** comes right under the deck names. Names that were
+  filled in and things to check come last.
+- The channel, the place in a forum and play / draw are menus below the box.
 
 | Setting | Default |
 |---|---|
@@ -66,11 +72,9 @@ hands have separate buttons, since one form can't hold both. The decklist can be
 | Play / draw | Split evenly, in random order. Can be all play or all draw |
 | Voting time | 3 days |
 
-For hand sizes, the user enters how many at 7, at 6 and at 5 cards, and the panel shows the result:
-`8 hands: 5 at 7, 2 at 6, 1 at 5`.
+For hand sizes, the user enters how many at 7, at 6 and at 5 cards, and the panel shows the total and each size.
 
-**Nothing is posted until the user confirms.** The panel ends with the channel, thread name and
-hand counts, and the buttons **Create thread** (or **Create post** or **Post hands**), **Back** and **Cancel**.
+**Nothing is posted until the user confirms.** The panel ends with the buttons **Create thread** (or **Create post** or **Post hands**), **Back** and **Cancel**.
 **Back** leads to the message with the recent decks. What was typed stays, and **Overview** there returns to the
 panel.
 
@@ -364,6 +368,10 @@ explaining how to export and paste.
   everything is posted, so a delay in posting never uses up voting time.
 - Votes are saved before the reply is sent. Lists, names, user IDs and votes are kept until the set is
   deleted.
+- The setup messages use Discord's newer layout (`LayoutView`), which allows a button beside a text. A message
+  can change to it but never back to normal text or an embed, so progress and Cancelled use it there too. After
+  going back to a version from before it, setups that are open have to be started again. All the text of such a
+  message can have 4,000 characters.
 - User text can't mention anyone or break formatting, and voters' and card names can't add
   links. Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,

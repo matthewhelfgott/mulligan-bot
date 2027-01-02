@@ -24,9 +24,9 @@ from bot.permissions import (
 )
 from bot.recent import RecentDeck, find_deck, recent_decks
 from bot.text import block, form_list, plain, swap_lines
-from bot.ui import Form, Pressable, reply
+from bot.ui import Form, Pressable, only_text, reply
 from engine.deal import MAX_PER_BATCH, Board, HandCounts, Lands, Turns, deal
-from engine.decklist import MAX_LENGTH, read_decklist
+from engine.decklist import MAX_LENGTH, count, read_decklist
 from engine.setup import (
     DEFAULT_HANDS,
     Check,
@@ -53,7 +53,11 @@ _TURNS = {
 }
 _ASK_TIMEOUT_S = 5
 MAX_OPTIONS = 25  # Discord's limit for a menu
-_NOTES_MAX = 1000  # an embed field's limit is 1,024
+# For each long part of the panel. All its text can have 4,000 characters together. The four parts
+# are never all this long, since the sideboarding isn't listed while it has mistakes.
+_LONG_TEXT = 900
+_BLUE, _RED = 0x5865F2, 0xDD2E44
+_GREY, _GREEN = discord.ButtonStyle.secondary, discord.ButtonStyle.success
 _LIST_MAX = 3000  # a form's texts can have 4,000 characters together
 _SWAPS_EXAMPLE = "-1 Mockingbird\n-1 Get Lost\n+1 Practiced Offense\n+1 Avatar's Wrath"
 
@@ -80,7 +84,7 @@ def used_names(bot: MulliganBot, s: MulliganSet) -> set[str]:
 
 def render_next(
     s: MulliganSet, problems: list[str], decks: list[RecentDeck] | None = None
-) -> tuple[discord.Embed, discord.ui.View]:
+) -> discord.ui.LayoutView:
     """The message after page 1. Discord can't open a form straight from another."""
     has_deck = bool(s.deck_text.strip())  # they came back from the panel
     if problems:
@@ -93,23 +97,25 @@ def render_next(
         title = "Next: your decklist"
         text = f"Hands: {s.pre.seven} at 7 cards, {s.pre.six} at 6, {s.pre.five} at 5."
         text += "\nNothing is posted yet."
-    embed = discord.Embed(title=title, description=text, color=0xDD2E44 if problems else 0x5865F2)
-    embed.set_author(name=matchup(s.deck_name, s.opponent, 256))  # Discord's limit
-    grey, green = discord.ButtonStyle.secondary, discord.ButtonStyle.success
+    small = plain(matchup(s.deck_name, s.opponent, 256))
     if problems:
-        buttons = [("first", "Fix page 1", green)]
+        buttons = [_button(s, "first", "Fix page 1", _GREEN)]
     else:
-        buttons = [("second", "Edit decklist" if has_deck else "Add decklist", green)]
-        buttons += [("overview", "Overview", grey)] if has_deck else []
-        buttons += [("first", "Back", grey)]
-    view = discord.ui.View(timeout=None)
+        label = "Edit decklist" if has_deck else "Add decklist"
+        buttons = [_button(s, "second", label, _GREEN)]
+        buttons += [_button(s, "overview", "Overview")] if has_deck else []
+        buttons += [_button(s, "first", "Back")]
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(
+        discord.ui.Container(
+            discord.ui.TextDisplay(f"-# {small}\n### {title}\n{text}"),
+            accent_colour=_RED if problems else _BLUE,
+        )
+    )
     if decks and not problems:
-        view.add_item(DeckPicker(s.id, decks))
-    for action, label, style in (*buttons, ("cancel", "Cancel", grey)):
-        custom_id = f"mull:panel:{action}:{s.id}"
-        button = discord.ui.Button(label=label, style=style, custom_id=custom_id)
-        view.add_item(PanelButton(button, action, s.id))
-    return embed, view
+        view.add_item(discord.ui.ActionRow(DeckPicker(s.id, decks)))
+    view.add_item(discord.ui.ActionRow(*buttons, _button(s, "cancel", "Cancel")))
+    return view
 
 
 async def show_next(
@@ -118,8 +124,13 @@ async def show_next(
     bot, decks = interaction.client, []
     if not problems:
         decks = recent_decks(bot, interaction.user, int(time.time()), s.deck_name)
-    embed, view = render_next(s, problems or [], decks)
-    await interaction.edit_original_response(content=None, embed=embed, view=view)
+    await _show(interaction, render_next(s, problems or [], decks))
+
+
+async def _show(interaction: discord.Interaction, view: discord.ui.LayoutView) -> None:
+    """Draw the private message again. Without the old text and embed, it can also be one from
+    before the bot used this layout."""
+    await interaction.edit_original_response(content=None, embed=None, view=view)
 
 
 class DeckPicker(
@@ -178,68 +189,121 @@ def render(
     *,
     looked_up: bool = True,
     posts: list[discord.Thread] | None = None,
-) -> tuple[discord.Embed, discord.ui.View]:
+) -> discord.ui.LayoutView:
+    """Every setting with a button beside it, then the menus and what to do next."""
     check = set_check(s)
+    deck, post = check.deck, check.postboard
     problems = list(check.problems)
     channel = member.guild.get_channel(s.channel_id)
     channel_trouble = channel_problem(channel, member, s.thread_id, s.tag_id)
     if channel_trouble:
-        problems.append(channel_trouble)
+        problems.insert(0, channel_trouble)  # never cut off behind a long list
     warnings = list(check.warnings)
-    names = {c.name: None for c in check.deck.main}
-    if check.postboard:
-        names |= {c.name: None for c in check.postboard.main}
+    names = {c.name: None for c in deck.main}
+    if post:
+        names |= {c.name: None for c in post.main}
     if warning := unknown_cards(bot, names):
         warnings.insert(0, warning)
-
     if not looked_up:
         warnings.append(NOT_LOOKED_UP)
     if is_forum(channel):
         warnings += forum_warnings(s, channel, posts)
 
-    deck = check.deck
-    size = f"{deck.main_count} cards" + (
-        f" + {deck.sideboard_count} sideboard" if deck.sideboard else ""
-    )
-    if not deck.can_deal:
-        size = "Needs fixing"
-    if not check.postboard:
-        typed = bool(s.board_text.strip())
-        boarding = "Kept. I'll check it when the decklist is fixed." if typed else "None"
-    elif check.postboard.problems:
-        boarding = "Needs fixing"
-    else:
-        swaps = swap_lines(check.postboard.outs, check.postboard.ins)
-        boarding = block(swaps, _NOTES_MAX) if swaps else "No changes"
+    fix = f"**⛔ Fix before posting**\n{_notes(problems)}" if problems else ""
+    please = f"**⚠️ Please check**\n{_notes(warnings)}" if warnings else ""
+    swaps = swap_lines(post.outs, post.ins) if post and not post.problems else ""
+    swaps = block(swaps, _LONG_TEXT) if swaps else ""
+    filled_in = ""
+    if post and post.filled_in:
+        filled_in = f"**Names I filled in**\n{filled_in_text(post, _LONG_TEXT)}"
 
-    embed = discord.Embed(
-        title=f"{plain(s.deck_name)} v {plain(s.opponent)}",
-        description=f"Nothing is posted until you press **{create_label(s, channel)}**.",
-        color=0xDD2E44 if problems else 0x5865F2,
-    )
-    embed.add_field(name="Channel", value=f"<#{s.channel_id}>")
-    embed.add_field(name="Voting time", value=describe_hours(s.vote_hours))
-    if s.thread_id:
-        embed.add_field(name="Where", value=f"In the post <#{s.thread_id}>", inline=False)
+    box = discord.ui.Container(accent_colour=_RED if problems else _BLUE)
+
+    def text(content: str) -> None:
+        box.add_item(discord.ui.TextDisplay(content))
+
+    def setting(title: str, value: str, action: str, label: str = "Change") -> None:
+        button = _button(s, action, label)
+        box.add_item(discord.ui.Section(f"**{title}**\n{value}", accessory=button))
+
+    title = f"### {plain(s.deck_name)} v {plain(s.opponent)}"
+    if fix:
+        text(title)
+        text(fix)
+        box.add_item(discord.ui.Separator())
     else:
-        label = "Name of the new post" if is_forum(channel) else "Thread name"
-        embed.add_field(name=label, value=plain(name_for(s, used_names(bot, s))), inline=False)
-    embed.add_field(name="Deck", value=size, inline=False)
-    embed.add_field(name="Preboard", value=s.pre.describe(), inline=False)
-    embed.add_field(name="Postboard", value=s.post.describe(), inline=False)
-    embed.add_field(name="Sideboarding", value=boarding, inline=False)
-    if check.postboard and check.postboard.filled_in:
-        text = filled_in_text(check.postboard, _NOTES_MAX)
-        embed.add_field(name="Names I filled in", value=text, inline=False)
-    if problems:
-        embed.add_field(name="⛔ Fix before posting", value=_notes(problems), inline=False)
-    if warnings:
-        embed.add_field(name="⚠️ Please check", value=_notes(warnings), inline=False)
-    view = panel_view(s, channel, can_create=not problems, posts=posts)
+        text(f"{title}\nNothing is posted until you press **{create_label(s, channel)}**.")
+    setting(*_hands("Preboard", s.pre), "pre")
+    if s.board_text.strip():
+        setting(*_hands("Postboard", s.post), "post")
+        if not post:
+            boarding = "Kept. I'll check it when the decklist is fixed."
+        elif post.problems:
+            boarding = "Needs fixing"
+        else:
+            boarding = f"{count(post.outs)} out, {count(post.ins)} in" if swaps else "No changes"
+        setting("Sideboarding", boarding, "board")
+        if swaps:  # below the row, because Android draws a code block beside a button wrong
+            text(swaps)
+    else:
+        setting("Postboard hands", "None yet (optional)", "board", "Add sideboarding")
+    box.add_item(discord.ui.Separator())
+    size = f"{deck.main_count} cards"
+    if deck.sideboard:
+        size += f" + {deck.sideboard_count} sideboard"
+    setting("Deck", size if deck.can_deal else "Needs fixing", "deck")
+    setting(*_names_and_place(bot, s, channel), "names")
+    if filled_in or please:
+        box.add_item(discord.ui.Separator())
+    for part in (filled_in, please):
+        if part:
+            text(part)
+
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(box)
+    usable = is_text_channel(channel) or is_forum(channel)
+    menus = [ChannelPicker(s.id, s.channel_id if usable else None)]
+    if is_forum(channel) and (places := place_options(s, channel, posts)):
+        menus.append(PlacePicker(s.id, places))
+    menus.append(TurnsPicker(s.id, s.turn_choice))
+    for menu in menus:
+        view.add_item(discord.ui.ActionRow(menu))
+    create_button = _button(s, "create", create_label(s, channel), _GREEN)
+    create_button.item.disabled = bool(problems)
+    buttons = [create_button, _button(s, "menu", "Back"), _button(s, "cancel", "Cancel")]
     if channel_trouble:  # it is fixed outside the panel, which can't notice that
-        again = discord.ui.Button(label="Check again", row=4, custom_id=f"mull:panel:check:{s.id}")
-        view.add_item(PanelButton(again, "check", s.id))
-    return embed, view
+        buttons.append(_button(s, "check", "Check again"))
+    view.add_item(discord.ui.ActionRow(*buttons))
+    return view
+
+
+def _button(
+    s: MulliganSet, action: str, label: str, style: discord.ButtonStyle = _GREY
+) -> PanelButton:
+    custom_id = f"mull:panel:{action}:{s.id}"
+    return PanelButton(
+        discord.ui.Button(label=label, style=style, custom_id=custom_id), action, s.id
+    )
+
+
+def _hands(board: str, counts: HandCounts) -> tuple[str, str]:
+    """A board's title and value on the panel."""
+    if not counts.total:
+        return board, "No hands"
+    hands = f"{counts.total} hand{'s' if counts.total != 1 else ''}"
+    sizes = f"{counts.seven} at 7 cards, {counts.six} at 6, {counts.five} at 5"
+    return f"{board}: {hands}", sizes
+
+
+def _names_and_place(bot: MulliganBot, s: MulliganSet, channel: object) -> tuple[str, str]:
+    """The title says what its form changes. An existing post keeps its name."""
+    time_to_vote = f"{describe_hours(s.vote_hours)} to vote"
+    if s.thread_id:
+        return "Names and time", f"In the post <#{s.thread_id}>\n{time_to_vote}"
+    kind = "post" if is_forum(channel) else "thread"
+    name = plain(name_for(s, used_names(bot, s)))
+    where = f"{kind.capitalize()}: {name}\nIn <#{s.channel_id}> · {time_to_vote}"
+    return f"Names, {kind} and time", where
 
 
 def unknown_cards(bot: MulliganBot, names: Iterable[str]) -> str | None:
@@ -270,49 +334,13 @@ def filled_in_text(post: Postboard, room: int) -> str:
 
 def _notes(notes: list[str]) -> str:
     text = "\n".join(f"- {plain(note)}" for note in notes)
-    return text if len(text) <= _NOTES_MAX else text[: _NOTES_MAX - 1] + "…"
+    return text if len(text) <= _LONG_TEXT else text[: _LONG_TEXT - 1] + "…"
 
 
 def create_label(s: MulliganSet, channel: object) -> str:
     if s.thread_id:
         return "Post hands"
     return "Create post" if is_forum(channel) else "Create thread"
-
-
-def panel_view(
-    s: MulliganSet,
-    channel: object,
-    *,
-    can_create: bool,
-    posts: list[discord.Thread] | None = None,
-) -> discord.ui.View:
-    view = discord.ui.View(timeout=None)
-    usable = is_text_channel(channel) or is_forum(channel)
-    view.add_item(ChannelPicker(s.id, s.channel_id if usable else None))
-    if is_forum(channel) and (places := place_options(s, channel, posts)):
-        view.add_item(PlacePicker(s.id, places))
-    view.add_item(TurnsPicker(s.id, s.turn_choice))
-    grey, green = discord.ButtonStyle.secondary, discord.ButtonStyle.success
-    has_board = bool(s.board_text.strip())
-    for action, label, style, row, off in (
-        ("names", "Names and time", grey, 3, False),
-        ("deck", "Decklist", grey, 3, False),
-        ("board", "Sideboarding", grey, 3, False),
-        ("pre", "Preboard hands", grey, 3, False),
-        ("post", "Postboard hands", grey, 3, not has_board),
-        ("create", create_label(s, channel), green, 4, not can_create),
-        ("menu", "Back", grey, 4, False),
-        ("cancel", "Cancel", grey, 4, False),
-    ):
-        button = discord.ui.Button(
-            label=label,
-            style=style,
-            row=row,
-            disabled=off,
-            custom_id=f"mull:panel:{action}:{s.id}",
-        )
-        view.add_item(PanelButton(button, action, s.id))
-    return view
 
 
 async def refresh(interaction: discord.Interaction, set_id: int) -> None:
@@ -340,8 +368,7 @@ async def refresh(interaction: discord.Interaction, set_id: int) -> None:
     s = bot.store.get(set_id)
     if s is None or s.status != "draft":
         return
-    embed, view = render(bot, s, interaction.user, looked_up=looked_up, posts=posts)
-    await interaction.edit_original_response(content=None, embed=embed, view=view)
+    await _show(interaction, render(bot, s, interaction.user, looked_up=looked_up, posts=posts))
 
 
 async def own_draft(interaction: discord.Interaction, set_id: int) -> MulliganSet | None:
@@ -382,7 +409,6 @@ class ChannelPicker(
                 channel_types=[discord.ChannelType.text, discord.ChannelType.forum],
                 placeholder="Channel",
                 default_values=chosen,
-                row=0,
             )
         )
         self.set_id = set_id
@@ -480,7 +506,6 @@ class PlacePicker(
                 custom_id=f"mull:place:{set_id}",
                 placeholder="Where to post",
                 options=options or [discord.SelectOption(label="New post", value="new")],
-                row=1,
             )
         )
         self.set_id = set_id
@@ -533,7 +558,6 @@ class TurnsPicker(
                     )
                     for turns, text in _TURNS.items()
                 ],
-                row=2,
             )
         )
         self.set_id = set_id
@@ -566,9 +590,8 @@ class PanelButton(
         if self.action == "cancel":
             await interaction.response.defer()  # deleting can be slow, such as during a backup
             if interaction.client.store.delete_draft(s.id):
-                await interaction.edit_original_response(
-                    content="Cancelled. Nothing was posted.", embed=None, view=None
-                )
+                text = only_text("Cancelled. Nothing was posted.", layout=True)
+                await interaction.edit_original_response(**text)
             else:  # it changed just now
                 await own_draft(interaction, s.id)  # says how
         elif self.action == "menu":
@@ -610,16 +633,19 @@ async def create(interaction: discord.Interaction, s: MulliganSet) -> None:
         return
     doing = {"Create thread": "Creating the thread…", "Create post": "Creating the post…"}
     text = doing.get(create_label(s, channel), "Posting the hands…")
-    await answer_then_post(interaction, s.id, text)
+    await answer_then_post(interaction, s.id, text, layout=True)
 
 
-async def answer_then_post(interaction: discord.Interaction, set_id: int, text: str) -> None:
+async def answer_then_post(
+    interaction: discord.Interaction, set_id: int, text: str, *, layout: bool = False
+) -> None:
     """Replace the private message with `text`, then post. The set is posted even if Discord
-    refuses the reply, and progress is shown on the message only once it is there to edit."""
+    refuses the reply, and progress is shown on the message only once it is there to edit.
+    `layout`: as in `only_text`."""
     poster = interaction.client.poster
     try:
-        await interaction.response.edit_message(content=text, embed=None, view=None)
-        poster.report_on(set_id, interaction)
+        await interaction.response.edit_message(**only_text(text, layout=layout))
+        poster.report_on(set_id, interaction, layout=layout)
     finally:
         poster.add(set_id)
 

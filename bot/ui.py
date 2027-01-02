@@ -25,6 +25,19 @@ async def report(interaction: discord.Interaction, error: Exception, where: str)
         log.info("Could not tell the user (the interaction expired?)")
 
 
+def only_text(text: str, button: discord.ui.Item | None = None, *, layout: bool) -> dict:
+    """What to edit a private message with, so that only this is left. `layout`: it is a setup
+    message, or was one. Those use Discord's newer layout, and then a message can't have normal
+    text or embeds again."""
+    if not layout:
+        view = discord.ui.View(timeout=None).add_item(button) if button else None
+        return {"content": text, "embed": None, "view": view}
+    view = discord.ui.LayoutView(timeout=None).add_item(discord.ui.TextDisplay(text))
+    if button:
+        view.add_item(discord.ui.ActionRow(button))
+    return {"content": None, "embed": None, "view": view}
+
+
 class Pressable:
     """Mixin for persistent components. discord.py only logs an error in one of these, and the
     user sees "This interaction failed", so report it here."""

@@ -24,7 +24,7 @@ from bot.resume import ResumeButton
 from bot.voting import VoteButton
 from storage.store import Store
 from tests.fakes import CHANNEL, GUILD, error, press, said, title_of
-from tests.test_bot import button, created, draft, failing, two_sets, voting
+from tests.test_bot import button, created, draft, failing, text_of, two_sets, voting
 
 TABLES = ("sets", "batches", "hands", "posts", "votes", "removals")
 NOW = int(time.time())
@@ -146,7 +146,7 @@ async def test_a_slow_deletion_is_answered_in_time(bot):
     s = draft(bot)
     expires_during(bot, "delete_draft", it)
     await button("cancel", s.id).callback(it)
-    assert "Cancelled" in it.edit_original_response.call_args.kwargs["content"]
+    assert "Cancelled" in text_of(it.edit_original_response.call_args.kwargs["view"])
     assert bot.store.get(s.id) is None
     bot.closer.stop()
 

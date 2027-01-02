@@ -35,7 +35,8 @@ class ResumeButton(
         elif s.owner_id != interaction.user.id and not may_add_hands(interaction, s.channel_id):
             await reply(interaction, "You don't have permission to resume this.")
         elif interaction.client.poster.resume(self.set_id):
-            await answer_then_post(interaction, self.set_id, "Resuming…")
+            layout = interaction.message.flags.components_v2  # on a setup message
+            await answer_then_post(interaction, self.set_id, "Resuming…", layout=layout)
         else:
             await reply(interaction, "This set isn't paused.")
 
