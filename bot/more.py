@@ -12,18 +12,26 @@ import discord
 from bot.panel import (
     NOT_LOOKED_UP,
     SideboardingForm,
+    SizesForm,
     answer_then_post,
     filled_in_text,
-    text_field,
     unknown_cards,
 )
 from bot.permissions import may_add_hands
 from bot.resume import offer_resume
 from bot.text import BOARDS, block, plain, swap_lines
-from bot.ui import FORM_LIFE_S, Form, Pressable, reply
-from engine.deal import Board, HandCounts, Lands, check_limits, deal
+from bot.ui import FORM_LIFE_S, Pressable, reply
+from engine.deal import (
+    MAX_PER_BATCH,
+    MAX_PER_THREAD,
+    Board,
+    HandCounts,
+    Lands,
+    check_limits,
+    deal,
+)
 from engine.decklist import read_decklist
-from engine.setup import Check, check_setup, describe_hours, read_counts
+from engine.setup import DEFAULT_HANDS, Check, check_setup, describe_hours, read_counts
 from storage.store import MulliganSet
 
 _NONE = HandCounts(0)
@@ -71,7 +79,7 @@ async def open_more_form(interaction: discord.Interaction, s: MulliganSet) -> No
         await interaction.response.send_modal(MoreForm(s))
 
 
-class MoreForm(Form, title="Deal more hands"):
+class MoreForm(SizesForm, title="Deal more hands"):
     def __init__(self, s: MulliganSet) -> None:
         super().__init__()
         self.set_id = s.id
@@ -84,17 +92,11 @@ class MoreForm(Form, title="Deal more hands"):
                 ]
             ),
         )
-        self.total = text_field("Hands to add", "8", max_length=3)
-        self.six = text_field("How many at 6 cards", "0", max_length=3, required=False)
-        self.five = text_field(
-            "How many at 5 cards",
-            "0",
-            max_length=3,
-            required=False,
-            description="The rest are at 7 cards.",
+        self.add_item(self.board)
+        self.add_sizes(
+            HandCounts(DEFAULT_HANDS),
+            f"At most {MAX_PER_BATCH} hands at a time, and {MAX_PER_THREAD} in one set.",
         )
-        for item in (self.board, self.total, self.six, self.five):
-            self.add_item(item)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         store = interaction.client.store
@@ -106,9 +108,7 @@ class MoreForm(Form, title="Deal more hands"):
             return
         board = Board((self.board.component.values or [Board.PRE.value])[0])
         try:
-            new = read_counts(
-                self.total.component.value, self.six.component.value, self.five.component.value
-            )
+            new = read_counts(*self.sizes())
         except ValueError as exc:
             await reply(interaction, str(exc))
             return
@@ -168,6 +168,11 @@ async def offer(
             mistakes = ["Postboard hands need sideboarding: ins and outs, or a list."]
         else:
             mistakes = check.postboard.problems
+            if mistakes and settled:  # accepted by an older version
+                mistakes = [
+                    "This set's sideboarding can't be used any more, and it can't be changed once "
+                    "postboard hands are posted. Start a new set with /mulligan new."
+                ]
             warnings += check.postboard.warnings
             names = [c.name for c in check.postboard.main]
             # Once postboard hands are posted, a misspelled name can't be changed.

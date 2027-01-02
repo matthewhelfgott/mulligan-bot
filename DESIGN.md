@@ -5,16 +5,29 @@ thread with **Keep** and **Mulligan** buttons on each one. When voting ends it p
 
 ## 1. Starting a set
 
-Discord pop-up forms hold at most five fields, and one form can't open another. So setup is one
-form followed by a private panel that only the person who ran the command can see.
+Discord pop-up forms hold at most five fields, and one form can't open another. So setup is a form
+in two pages, with a short private message in between, followed by a private panel. Only the person who
+ran the command can see them.
 
-**`/mulligan new`** opens a form:
+**`/mulligan new`** opens page 1:
 
 | Field | Notes |
 |---|---|
 | Your deck's name | e.g. `UW Momo` |
 | Opposing deck's name | e.g. `GW Offense` |
+| Hands at 7, at 6 and at 5 cards | Three boxes, filled in with 8, 0 and 0. Used for preboard, and again for postboard if there is sideboarding |
+
+The sizes are on the first page because people missed that they could choose them on the panel. The
+message after it has **Add decklist**, **Back** and **Cancel**. A number that can't be used is replaced
+by its usual one, and the message then says so and has **Fix page 1** instead. If there are no hands or
+more than 30, all three boxes go back to the usual numbers.
+
+**Page 2:**
+
+| Field | Notes |
+|---|---|
 | Decklist | Pasted text. Include the sideboard if there is one |
+| Sideboarding | Optional. Either ins and outs, or a full postboard list |
 
 **The setup panel** then shows everything, with a button to change each part. Preboard and postboard
 hands have separate buttons, since one form can't hold both. The decklist can be corrected here too.
@@ -24,14 +37,14 @@ hands have separate buttons, since one form can't hold both. The decklist can be
 | Channel | The channel the command was used in. Text channels and forums are offered |
 | Where in a forum | The post the command was used in, or a new post |
 | Thread name | `UW Momo v GW Offense - 2026-12-29` (Discord's limit is 100 characters). If that name is used in the channel or forum, it gets a number: `… - 2026-12-29 (2)` |
-| Preboard hands | 8 total: 8 at 7 cards, 0 at 6, 0 at 5 |
-| Postboard hands | 0 until a postboard deck is given, then 8 total, all at 7 cards |
+| Preboard hands | The sizes from page 1 |
+| Postboard hands | None until there is sideboarding, then the same as preboard, or 8 if preboard has none |
 | Sideboarding | None. Either ins and outs, or a full postboard list |
 | Play / draw | Split evenly, in random order. Can be all play or all draw |
 | Voting time | 3 days |
 
-For hand sizes, the user enters the total, how many at 6 and how many at 5. The rest are 7s, and
-the panel always shows the result: `8 hands: 5 at 7, 2 at 6, 1 at 5`.
+For hand sizes, the user enters how many at 7, at 6 and at 5 cards, and the panel shows the result:
+`8 hands: 5 at 7, 2 at 6, 1 at 5`.
 
 **Nothing is posted until the user confirms.** The panel ends with the channel, thread name and
 hand counts, and the buttons **Create thread** (or **Create post** or **Post hands**) and **Cancel**.
@@ -47,8 +60,11 @@ hand counts, and the buttons **Create thread** (or **Create post** or **Post han
   and the two counts match. A full postboard list can't have more of a card than the main deck and
   sideboard together. Without a sideboard these can't be checked, and the panel says so.
 - Any line of the ins and outs that isn't understood is a block. In a decklist it is a warning.
-- Hands at 6 plus hands at 5 is not more than the total.
-- At most 30 hands at a time and 60 in one set, to keep threads usable.
+- A full postboard list with less than half as many cards as the main deck, or with all its cards under
+  a Sideboard heading, is a block. It is most likely the sideboard, pasted in the wrong box.
+- If the decklist can't be read, the sideboarding is kept but not checked until it can.
+- At most 30 hands at a time, preboard and postboard together, and 60 in one set, to keep threads
+  usable.
 - The bot has the permissions it needs in that channel. If not, **Check again** looks once more after
   someone has fixed them.
 - If the forum requires a tag on every post, one is chosen for a new post.
@@ -156,8 +172,8 @@ turned off. Emoji reactions were dropped because people can pick both.
 
 ### More hands in the same thread
 
-**Deal more hands**, or `/mulligan more` inside the thread, opens a short form: pre or post, how
-many, how many at 6 and at 5. It shows the counts to confirm, then posts to the same thread.
+**Deal more hands**, or `/mulligan more` inside the thread, opens a short form: pre or post, and
+how many at 7, at 6 and at 5 cards. It shows the counts to confirm, then posts to the same thread.
 
 If postboard is chosen and the set has no sideboarding yet, an **Add sideboarding** button comes first,
 because Discord can't open one form from another. Until postboard hands are posted, **Change
