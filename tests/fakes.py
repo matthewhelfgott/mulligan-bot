@@ -259,7 +259,7 @@ def press(bot, user_id=OWNER, channel_id=CHANNEL):
     it.message = SimpleNamespace(
         embeds=[discord.Embed(title="A hand", description="- Opt", color=5)],
         components=[],
-        flags=SimpleNamespace(components_v2=False),
+        flags=discord.MessageFlags(),
     )
     it.edit_original_response = AsyncMock()
     it.permissions = discord.Permissions.none()

@@ -24,7 +24,7 @@ from tests.fakes import (
     press,
     said,
 )
-from tests.test_bot import button, draft, fields, fill, labels
+from tests.test_bot import button, draft, fill, labels, parts, rows, text_of
 
 DAY = 24 * 3600
 NOW = int(time.time())
@@ -69,7 +69,7 @@ def shown(it):
 
 
 def menu(view):
-    return next((c.item for c in view.children if isinstance(c, DeckPicker)), None)
+    return next((c.item for c in parts(view) if isinstance(c, DeckPicker)), None)
 
 
 # ------------------------------------------------------------------------- which are offered
@@ -88,8 +88,8 @@ async def test_the_menu_is_closed_and_nothing_is_picked(bot):
     assert select.placeholder == "Use a recent deck"
     (option,) = select.options
     assert (option.label, option.value, option.default) == ("UW Momo", str(set_id), False)
-    rows = message["view"].to_components()
-    assert [len(row["components"]) for row in rows] == [1, 3]
+    _, menus, buttons = message["view"].to_components()  # the box comes first
+    assert [len(row["components"]) for row in (menus, buttons)] == [1, 3]
 
 
 def test_a_deck_is_offered_for_30_days_after_its_last_hands(bot):
@@ -268,7 +268,7 @@ async def test_picking_opens_the_deck_to_check_and_change(bot):
     await fill(form, it, name="UW  Momo v2", cards=edited, swaps="-1 Negate\n+1 Seam Rip")
     s = bot.store.get(draft_id)
     assert (s.deck_name, s.opponent, s.deck_text) == ("UW Momo v2", "Mono Red", edited)
-    assert s.post_total == 8 and "UW Momo v2" in fields(shown(it)["embed"])["Thread name"]
+    assert s.post_total == 8 and "UW Momo v2" in rows(shown(it)["view"])["Names, thread and time"]
     was = bot.store.get(old)
     assert (was.deck_name, was.deck_text, was.board_text) == ("UW Momo", pasted, SWAPS)
 
@@ -287,7 +287,7 @@ async def test_a_mistake_is_kept_to_fix(bot):
     old = posted(bot)
     form, it = form_of(await pick(bot, draft_id, old)), press(bot)
     await fill(form, it, name=" ", cards="5 Plains\noops", swaps=SWAPS)
-    assert "at least 7" in fields(shown(it)["embed"])["⛔ Fix before posting"]
+    assert "at least 7" in rows(shown(it)["view"])["⛔ Fix before posting"]
     s = bot.store.get(draft_id)
     assert s.deck_name == "UW Momo"
     assert form_for("deck", s).cards.component.default == "5 Plains\noops"
@@ -300,13 +300,13 @@ async def test_back_from_the_panel_to_another_deck_or_to_the_panel(bot):
     it = press(bot)
     form = form_of(await pick(bot, draft_id, first))
     await fill(form, it, name="UW Momo", cards=DECK, swaps=SWAPS)
-    assert labels_of_buttons(shown(it)["view"])[-3:] == ["Create thread", "Back", "Cancel"]
+    assert labels(shown(it)["view"])[-3:] == ["Create thread", "Back", "Cancel"]
 
     it = press(bot)
     await button("menu", draft_id).callback(it)
     view = shown(it)["view"]
-    assert labels_of_buttons(view) == ["Edit decklist", "Overview", "Back", "Cancel"]
-    assert menu(view) and shown(it)["embed"].title == "Your decklist"
+    assert labels(view) == ["Edit decklist", "Overview", "Back", "Cancel"]
+    assert menu(view) and "### Your decklist" in text_of(view)
 
     form = form_of(await pick(bot, draft_id, other))
     assert form.name.component.default == "Izzet"  # the typed name is for the other deck
@@ -317,14 +317,10 @@ async def test_back_from_the_panel_to_another_deck_or_to_the_panel(bot):
 
     it = press(bot)
     await button("overview", draft_id).callback(it)
-    assert fields(shown(it)["embed"])["Deck"] == "60 cards + 3 sideboard"
+    assert rows(shown(it)["view"])["Deck"] == "60 cards + 3 sideboard"
     await fill(form, press(bot), name="Izzet", cards=OTHER, swaps="")
     s = bot.store.get(draft_id)
     assert (s.deck_name, s.deck_text, s.board_text, s.post_total) == ("Izzet", OTHER, "", 0)
-
-
-def labels_of_buttons(view):
-    return [c.item.label for c in view.children if isinstance(c.item, discord.ui.Button)]
 
 
 async def test_a_menu_that_cant_be_replaced_doesnt_stop_the_form(bot):
@@ -386,7 +382,7 @@ async def test_a_slow_new_menu_doesnt_replace_the_panel(bot):
     await fill(form_of(it), press(bot), name="UW Momo", cards=DECK, swaps="")
     slow.set()
     await picking
-    assert fields(shown(it)["embed"])["Deck"] == "60 cards + 3 sideboard"
+    assert rows(shown(it)["view"])["Deck"] == "60 cards + 3 sideboard"
 
 
 async def test_another_deck_drops_the_name_given_to_the_thread(bot):

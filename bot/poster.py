@@ -27,8 +27,9 @@ from bot.results import (
     summary_embed,
     summary_view,
 )
-from bot.resume import resume_view
+from bot.resume import ResumeButton, resume_view
 from bot.text import intro_embed, post_list_embed, pre_list_embed
+from bot.ui import only_text
 from bot.voting import draw_hand, vote_id
 from engine.deal import Board
 from engine.setup import Check
@@ -49,7 +50,8 @@ class Poster:
     def __init__(self, bot: MulliganBot) -> None:
         self.bot = bot
         self.queue: asyncio.Queue[int] = asyncio.Queue()
-        self.panels: dict[int, discord.Interaction] = {}  # to report back on; lost in a restart
+        # To report back on, and whether each is a setup message. Lost in a restart.
+        self.panels: dict[int, tuple[discord.Interaction, bool]] = {}
         self._task: asyncio.Task | None = None
         self._retries: dict[int, int] = {}
         self._timers: dict[int, asyncio.TimerHandle] = {}  # retries
@@ -87,9 +89,9 @@ class Poster:
         self.queue.put_nowait(set_id)
         self._run()
 
-    def report_on(self, set_id: int, panel: discord.Interaction) -> None:
-        """Show progress on this private message."""
-        self.panels[set_id] = panel
+    def report_on(self, set_id: int, panel: discord.Interaction, *, layout: bool = False) -> None:
+        """Show progress on this private message. `layout`: as in `only_text`."""
+        self.panels[set_id] = panel, layout
 
     def forget(self, set_id: int) -> None:
         """Keep nothing in memory for a deleted set."""
@@ -310,17 +312,18 @@ class Poster:
         self.bot.store.change_status(set_id, s.status, "paused")
         if set_id not in self._told:
             self._told.add(set_id)
-            await self._tell(s, why, view=resume_view(set_id))
+            await self._tell(s, why, resume=True)
 
     async def _tell(
-        self, s: MulliganSet, text: str, *, dm: bool = True, view: discord.ui.View | None = None
+        self, s: MulliganSet, text: str, *, dm: bool = True, resume: bool = False
     ) -> None:
         """Tell whoever asked for these hands, on their private message. Problems (`dm`) also go to
         the person who started the set, by DM if that message isn't theirs or no longer works."""
-        panel = self.panels.get(s.id)
-        if panel is not None:
+        if s.id in self.panels:
+            panel, layout = self.panels[s.id]
+            button = ResumeButton(s.id) if resume else None
             try:
-                await panel.edit_original_response(content=text, embed=None, view=view)
+                await panel.edit_original_response(**only_text(text, button, layout=layout))
                 if panel.user.id == s.owner_id:
                     return
             except (discord.HTTPException, *_TEMPORARY):
@@ -330,7 +333,7 @@ class Poster:
         try:
             user = await self.bot.fetch_user(s.owner_id)
             title = f"{s.deck_name} v {s.opponent}"
-            extra = {"view": view} if view else {}
+            extra = {"view": resume_view(s.id)} if resume else {}
             await user.send(
                 f"**{discord.utils.escape_markdown(title)}**: {text}", silent=True, **extra
             )

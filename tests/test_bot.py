@@ -32,6 +32,7 @@ from bot.poster import Poster
 from bot.results import ThreadButton, closing_view, summary_view
 from bot.resume import ResumeButton
 from bot.text import FORM_LINE, form_list
+from bot.ui import only_text
 from bot.voting import PeekButton, ShowVotesButton, VoteButton, vote_view, voted_line
 from engine.deal import HandCounts
 from engine.decklist import card_key, read_decklist
@@ -89,8 +90,30 @@ async def start(bot, it, deck="A", opponent="B", cards=DECK, swaps="", **sizes):
     return it.edit_original_response.call_args.kwargs
 
 
+def parts(view):
+    """The buttons and menus, also those inside a box or row."""
+    return [i for i in view.walk_children() if isinstance(i, discord.ui.DynamicItem)]
+
+
 def labels(view):
-    return [b.item.label for b in view.children]
+    return [i.item.label for i in parts(view) if isinstance(i.item, discord.ui.Button)]
+
+
+def text_of(view):
+    """All the text of a message in the newer layout."""
+    return "\n".join(
+        i.content for i in view.walk_children() if isinstance(i, discord.ui.TextDisplay)
+    )
+
+
+def rows(view):
+    """The panel's texts by their headings, without the number of hands."""
+    found = {}
+    for item in view.walk_children():
+        if isinstance(item, discord.ui.TextDisplay) and item.content.startswith("**"):
+            title, text = item.content.removeprefix("**").split("**\n", 1)
+            found[title.split(":")[0]] = text
+    return found
 
 
 async def created(bot, **values):
@@ -128,7 +151,7 @@ async def test_the_form_makes_a_draft_and_shows_the_panel(bot):
     shown = await start(bot, press(bot), "UW  Momo", "GW Offense")
     s = bot.store.get(1)
     assert (s.status, s.deck_name, s.channel_id, s.pre_total) == ("draft", "UW Momo", CHANNEL, 8)
-    assert fields(shown["embed"])["Deck"] == "60 cards + 3 sideboard"
+    assert rows(shown["view"])["Deck"] == "60 cards + 3 sideboard"
     assert s.post_total == 0
     bot.channel.create_thread.assert_not_called()
 
@@ -137,19 +160,18 @@ async def test_the_first_page_leads_to_the_second_and_back(bot):
     it = press(bot)
     await fill(NewSetForm(), it, deck="UW Momo", opponent="B", seven="6", six="2", five="")
     shown = it.edit_original_response.call_args.kwargs
-    assert shown["embed"].title == "Next: your decklist"
-    assert shown["embed"].author.name == "UW Momo v B"
-    assert "6 at 7 cards, 2 at 6, 0 at 5" in shown["embed"].description
+    assert text_of(shown["view"]).startswith("-# UW Momo v B\n### Next: your decklist\n")
+    assert "6 at 7 cards, 2 at 6, 0 at 5" in text_of(shown["view"])
     assert labels(shown["view"]) == ["Add decklist", "Back", "Cancel"]
     it = press(bot)
-    await shown["view"].children[1].callback(it)
+    await parts(shown["view"])[1].callback(it)
     back = it.response.send_modal.call_args.args[0]
     assert back.title == "New set: page 1 of 2"
     boxes = (back.deck, back.opponent, back.seven, back.six, back.five)
     assert [b.component.default for b in boxes] == ["UW Momo", "B", "6", "2", "0"]
     it = press(bot)
     await fill(back, it, deck="UW Momo", opponent="C", seven="3", six="2", five="1")
-    assert it.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+    assert "### Next: your decklist" in text_of(it.edit_original_response.call_args.kwargs["view"])
     s = bot.store.get(1)
     assert (s.opponent, s.pre, s.post_total) == ("C", HandCounts(6, 2, 1), 0)
     assert bot.conn.execute("SELECT COUNT(*) FROM sets").fetchone()[0] == 1
@@ -168,13 +190,13 @@ async def test_a_bad_number_on_the_first_page_is_replaced_and_can_be_fixed(bot):
     it = press(bot)
     await fill(NewSetForm(), it, deck="A", opponent="B", seven="6", six="*two*", five="1")
     shown = it.edit_original_response.call_args.kwargs
-    assert shown["embed"].title == "⛔ Check your hand sizes"
-    assert "I put 0 at 6 cards" in shown["embed"].description
-    assert "\\*two\\*" in shown["embed"].description
+    text = text_of(shown["view"])
+    assert "### ⛔ Check your hand sizes\n" in text and "I put 0 at 6 cards" in text
+    assert "\\*two\\*" in text
     assert labels(shown["view"]) == ["Fix page 1", "Cancel"]
     assert bot.store.get(1).pre == HandCounts(7, 0, 1)
     it = press(bot)
-    await shown["view"].children[0].callback(it)
+    await parts(shown["view"])[0].callback(it)
     it2 = press(bot)
     await fill(
         it.response.send_modal.call_args.args[0],
@@ -182,7 +204,7 @@ async def test_a_bad_number_on_the_first_page_is_replaced_and_can_be_fixed(bot):
         six="2",
         **{"deck": "A", "opponent": "B", "seven": "6", "five": "1"},
     )
-    assert it2.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+    assert "### Next: your decklist" in text_of(it2.edit_original_response.call_args.kwargs["view"])
 
 
 async def test_a_first_page_left_open_changes_both_boards(bot):
@@ -190,7 +212,7 @@ async def test_a_first_page_left_open_changes_both_boards(bot):
     it = press(bot)
     form = form_for("first", bot.store.get(1))
     await fill(form, it, deck="A", opponent="B", seven="2", six="1", five="0")
-    assert "Preboard" in fields(it.edit_original_response.call_args.kwargs["embed"])
+    assert "Preboard" in rows(it.edit_original_response.call_args.kwargs["view"])
     s = bot.store.get(1)
     assert s.pre == s.post == HandCounts(3, 1)
 
@@ -227,7 +249,7 @@ async def test_a_new_name_keeps_having_no_preboard_hands(bot):
     it = press(bot)
     form = form_for("first", bot.store.get(1))
     await fill(form, it, deck="New", opponent="C", seven="0", six="", five="0")
-    assert "Preboard" in fields(it.edit_original_response.call_args.kwargs["embed"])
+    assert "Preboard" in rows(it.edit_original_response.call_args.kwargs["view"])
     s = bot.store.get(1)
     assert (s.deck_name, s.pre, s.post) == ("New", HandCounts(0), HandCounts(3))
 
@@ -249,36 +271,36 @@ async def test_nothing_is_created_before_the_second_page(bot):
     await fill(NewSetForm(), press(bot), deck="A", opponent="B", seven="8", six="", five="")
     it = press(bot)
     await button("create", 1).callback(it)
-    assert it.edit_original_response.call_args.kwargs["embed"].title == "Next: your decklist"
+    assert "### Next: your decklist" in text_of(it.edit_original_response.call_args.kwargs["view"])
     assert bot.store.get(1).status == "draft"
 
 
 async def test_mistakes_on_the_second_page_are_shown_on_the_panel(bot):
     shown = await start(bot, press(bot), cards="https://moxfield.com/decks/x", swaps=SWAPS)
-    shown_fields = fields(shown["embed"])
+    shown_fields = rows(shown["view"])
     assert shown_fields["Deck"] == "Needs fixing" and "Kept" in shown_fields["Sideboarding"]
     assert shown_fields["⛔ Fix before posting"].count("- ") == 1  # only the link
     shown = await start(bot, press(bot), swaps="9 Plains\n6 Get Lost")
-    assert "only 15 cards" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert "only 15 cards" in rows(shown["view"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     shown = await start(bot, press(bot), swaps=SWAPS, seven="16")
-    assert "32 hands is too many" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert "32 hands is too many" in rows(shown["view"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
 
 
 async def test_a_bad_paste_is_kept_and_can_be_fixed(bot):
     shown = await start(bot, press(bot), cards="https://moxfield.com/decks/x")
-    assert "That's a link" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert "That's a link" in rows(shown["view"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     it = press(bot)
     await fill(form_for("deck", bot.store.get(1)), it, cards=DECK)
     shown = it.edit_original_response.call_args.kwargs
-    assert "⛔ Fix before posting" not in fields(shown["embed"])
+    assert "⛔ Fix before posting" not in rows(shown["view"])
     assert not create_disabled(shown["view"])
 
 
 def create_disabled(view):
-    return next(i.item.disabled for i in view.children if "create" in i.custom_id)
+    return next(i.item.disabled for i in parts(view) if "create" in i.custom_id)
 
 
 async def test_sideboarding_turns_postboard_hands_on_and_off(bot):
@@ -425,7 +447,7 @@ async def test_play_or_draw_is_a_menu_that_shows_the_choice(bot):
     it = press(bot)
     await picker.callback(it)
     view = it.edit_original_response.call_args.kwargs["view"]
-    menu = next(i.item for i in view.children if "turns" in i.custom_id)
+    menu = next(i.item for i in parts(view) if "turns" in i.custom_id)
     assert [o.label for o in menu.options if o.default] == ["Play / draw: always on the play"]
     await button("create", s.id).callback(press(bot))
     assert all(p.hand.on_play for p in bot.store.unsent(s.id) if p.hand)
@@ -433,8 +455,8 @@ async def test_play_or_draw_is_a_menu_that_shows_the_choice(bot):
 
 async def test_names_that_were_filled_in_are_listed(bot):
     s = draft(bot, board_text="-1 Momo\n+1 Seam")
-    embed, _ = render(bot, s, press(bot).user)
-    assert fields(embed)["Names I filled in"] == "Momo → Momo, Friendly Flier\nSeam → Seam Rip"
+    view = render(bot, s, press(bot).user)
+    assert rows(view)["Names I filled in"] == "Momo → Momo, Friendly Flier\nSeam → Seam Rip"
     many = Postboard(filled_in=[(f"Short {i}", f"A long name for a card {i}") for i in range(60)])
     text = panel.filled_in_text(many, 1000)
     assert len(text) <= 1000 and text.endswith("more, not shown")
@@ -447,7 +469,7 @@ async def test_unknown_cards_are_pointed_out(bot, monkeypatch):
     s = draft(bot, deck="59 Plains\n1 Typo Card")
     it = press(bot)
     await panel.refresh(it, s.id)
-    notes = fields(it.edit_original_response.call_args.kwargs["embed"])["⚠️ Please check"]
+    notes = rows(it.edit_original_response.call_args.kwargs["view"])["⚠️ Please check"]
     assert "Typo Card" in notes
 
 
@@ -456,10 +478,10 @@ async def test_permissions_of_the_bot_and_the_person(bot):
     member = press(bot).user
     some = discord.Permissions(view_channel=True, send_messages=True)
     bot.channel.perms["me"] = some
-    problem = fields(render(bot, s, member)[0])["⛔ Fix before posting"]
+    problem = rows(render(bot, s, member))["⛔ Fix before posting"]
     assert "Create Public Threads" in problem and "Send Messages," not in problem
     bot.channel.perms = {"me": discord.Permissions.all_channel(), OWNER: some}
-    assert "You can't create threads" in fields(render(bot, s, member)[0])["⛔ Fix before posting"]
+    assert "You can't create threads" in rows(render(bot, s, member))["⛔ Fix before posting"]
     await button("create", s.id).callback(press(bot))
     assert bot.store.get(s.id).status == "draft"
 
@@ -520,7 +542,14 @@ async def test_everything_is_posted_in_order_and_quietly(bot):
     assert bot.channel.made_with["auto_archive_duration"] == 10080
     s = bot.store.get(set_id)
     assert (s.status, s.thread_id) == ("voting", thread.id) and not bot.store.unsent(set_id)
-    assert str(thread.id) in it.edit_original_response.call_args.kwargs["content"]
+    assert it.response.edit_message.call_args.kwargs["content"] is None
+    assert text_of(it.response.edit_message.call_args.kwargs["view"]) == "Creating the thread…"
+    told = [c.kwargs for c in it.edit_original_response.call_args_list]
+    assert [text_of(new["view"]) for new in told] == [
+        f"Posting the hands in <#{thread.id}>…",
+        f"Done: <#{thread.id}>",
+    ]
+    assert all(new["content"] is new["embed"] is None for new in told)
 
 
 async def test_hands_list_lands_first_and_match_their_size(bot):
@@ -569,10 +598,11 @@ async def test_a_second_set_with_the_same_name_gets_its_own_thread(bot):
     assert len(bot.channel.threads) == 2
 
 
-async def panel_name(bot, set_id, label="Thread name"):
+async def panel_name(bot, set_id, kind="thread"):
     it = press(bot)
     await button("check", set_id).callback(it)
-    return fields(it.edit_original_response.call_args.kwargs["embed"])[label]
+    text = rows(it.edit_original_response.call_args.kwargs["view"])[f"Names, {kind} and time"]
+    return text.split("\n")[0].removeprefix(f"{kind.capitalize()}: ")
 
 
 async def test_a_used_name_gets_a_number_on_the_panel_and_the_thread(bot):
@@ -591,9 +621,9 @@ async def test_a_used_name_gets_a_number_on_the_panel_and_the_thread(bot):
     )
     # Another channel has its own names, but there too someone else's post counts.
     s = draft(bot, channel_id=bot.forum.id)
-    assert await panel_name(bot, s.id, "Name of the new post") == name
+    assert await panel_name(bot, s.id, "post") == name
     forum_post(bot, name)
-    assert await panel_name(bot, s.id, "Name of the new post") == f"{name} (2)"
+    assert await panel_name(bot, s.id, "post") == f"{name} (2)"
 
 
 async def test_a_typed_name_never_gets_a_number(bot):
@@ -647,14 +677,32 @@ async def failing(bot, exc):
 async def test_lost_permission_pauses_and_resume_goes_on(bot):
     set_id, it = await failing(bot, error(discord.Forbidden, 403))
     assert bot.store.get(set_id).status == "paused"
-    assert "press Resume" in it.edit_original_response.call_args.kwargs["content"]
+    told = it.edit_original_response.call_args.kwargs
+    assert told["content"] is told["embed"] is None and "press Resume" in text_of(told["view"])
+    assert labels(told["view"]) == ["Resume"]
     bot.channel.perms[501] = discord.Permissions(view_channel=True)
     other = press(bot, user_id=501)
     await ResumeButton(set_id).callback(other)
     assert "have permission" in said(other)
-    await ResumeButton(set_id).callback(press(bot))
+    it = press(bot)
+    it.message.flags = discord.MessageFlags(components_v2=True)  # the setup message
+    await ResumeButton(set_id).callback(it)
+    assert text_of(it.response.edit_message.call_args.kwargs["view"]) == "Resuming…"
     await bot.poster.post(set_id)
     assert len(bot.channel.threads[0].messages) == 9
+    assert "Done: " in text_of(it.edit_original_response.call_args.kwargs["view"])
+
+
+async def test_resume_on_a_normal_message_stays_normal(bot):
+    """Such as the one that is sent by DM."""
+    set_id, _ = await failing(bot, error(discord.Forbidden, 403))
+    it = press(bot)
+    await ResumeButton(set_id).callback(it)
+    new = {"embed": None, "view": None}
+    it.response.edit_message.assert_called_once_with(content="Resuming…", **new)
+    await bot.poster.post(set_id)
+    done = f"Done: <#{bot.channel.threads[0].id}>"
+    it.edit_original_response.assert_called_once_with(content=done, **new)
 
 
 async def test_a_deleted_thread_ends_the_set(bot):
@@ -1081,7 +1129,7 @@ async def test_reconnecting_tries_paused_sets_again_but_tells_once(bot):
     poster.start()  # connected again
     await asyncio.sleep(0.05)
     assert bot.store.get(set_id).status == "voting"
-    told = [c.kwargs["content"] for c in it.edit_original_response.call_args_list]
+    told = [text_of(c.kwargs["view"]) for c in it.edit_original_response.call_args_list]
     assert not any("Resume" in text for text in told)
     await poster.stop()
 
@@ -1089,16 +1137,17 @@ async def test_reconnecting_tries_paused_sets_again_but_tells_once(bot):
 async def test_announcement_channels_are_refused(bot):
     s = draft(bot)
     bot.channel.type = discord.ChannelType.news
-    embed, view = render(bot, s, press(bot).user)
-    assert "text channel or a forum" in fields(embed)["⛔ Fix before posting"]
-    assert not view.children[0].item.default_values
+    view = render(bot, s, press(bot).user)
+    assert "text channel or a forum" in rows(view)["⛔ Fix before posting"]
+    menu = next(i.item for i in parts(view) if isinstance(i, ChannelPicker))
+    assert not menu.default_values
 
 
 async def test_scryfall_being_down_is_mentioned(bot):
     s, it = draft(bot), press(bot)
     bot.cards._fetch.side_effect = aiohttp.ClientConnectionError()
     await panel.refresh(it, s.id)
-    notes = fields(it.edit_original_response.call_args.kwargs["embed"])["⚠️ Please check"]
+    notes = rows(it.edit_original_response.call_args.kwargs["view"])["⚠️ Please check"]
     assert "couldn't reach Scryfall" in notes
 
 
@@ -1737,13 +1786,9 @@ async def test_adding_hands_says_when_it_opens_a_finished_vote_again(bot):
 
 async def test_a_fixed_permission_can_be_checked_again(bot):
     s = draft(bot)
-
-    def labels(view):
-        return [getattr(i, "label", None) or getattr(i.item, "label", None) for i in view.children]
-
-    assert "Check again" not in labels(render(bot, s, press(bot).user)[1])
+    assert "Check again" not in labels(render(bot, s, press(bot).user))
     bot.channel.perms["me"] = discord.Permissions(view_channel=True)
-    embed, view = render(bot, s, press(bot).user)
+    view = render(bot, s, press(bot).user)
     assert "Check again" in labels(view)
     bot.channel.perms["me"] = discord.Permissions.all_channel()
     it = press(bot)
@@ -1862,15 +1907,46 @@ async def test_the_biggest_panel_and_posts_fit_discords_limits(bot):
     s = draft(bot, deck=DECK + "\n" + junk[:3900], deck_name="*" * 60, opponent="_" * 60)
     s = s if s.deck_name != "UW Momo" else s
     bot.store.edit_draft(s.id, board_text=junk[:3900], thread_name=long)
-    embed, view = render(bot, bot.store.get(s.id), press(bot).user)
-    check_embed(embed)
+    view = render(bot, bot.store.get(s.id), press(bot).user)
+    check_layout(view)
     assert len(view.to_components()) == 4
     for action in ("first", "second", "names", "deck", "board", "pre", "post"):
         check_form(form_for(action, bot.store.get(s.id)))
     check_form(NewSetForm())
     check_form(MoreForm(bot.store.get(s.id)))
-    check_embed(panel.render_next(s, [])[0])
-    check_embed(panel.render_next(s, read_counts_or_usual("***", "***", "***")[1])[0])
+    check_layout(panel.render_next(s, []))
+    check_layout(panel.render_next(s, read_counts_or_usual("***", "***", "***")[1]))
+
+
+async def test_the_fullest_panel_shows_its_mistakes_whole(bot):
+    """The channel's problem, unknown cards, long sideboarding and filled in names at once."""
+    main = [f"1 *Number{i:02}* with a long name to fill the room" for i in range(60)]
+    side = [f"1 _Other{i:02}_ with a long name to fill the room" for i in range(30)]
+    swaps = [f"-1 *Number{i:02}*" for i in range(30)] + [f"+1 _Other{i:02}_" for i in range(30)]
+    bot.forum = make_forum(bot.guild, tags=[(1, "x", False)], require_tag=True)
+    s = draft(bot, "\n".join([*main, "", "Sideboard", *side]), channel_id=bot.forum.id,
+              board_text="\n".join(swaps), deck_name="*" * 60, opponent="_" * 60,
+              thread_name="~" * 100, post_total=3)  # fmt: skip
+    bot.cards.unknown = lambda names: [*names]
+    view = render(bot, s, press(bot).user, looked_up=False)
+    check_layout(view)
+    found = rows(view)
+    assert "needs a tag" in found["⛔ Fix before posting"]
+    assert {"⚠️ Please check", "Names I filled in"} <= set(found)
+    assert found["Sideboarding"] == "30 out, 30 in"
+    assert found["Names I filled in"].endswith("more, not shown")
+
+
+def check_layout(view):
+    """Discord's limits for a message in the newer layout."""
+    assert view.content_length() <= 4000 and view.total_children_count <= 40
+    ids = [i.custom_id for i in parts(view)]
+    assert len(ids) == len(set(ids))
+    for item in view.walk_children():
+        if isinstance(item, discord.ui.TextDisplay):
+            assert item.content.strip()
+        if isinstance(item, discord.ui.ActionRow):
+            assert 1 <= len(item.children) <= 5
 
 
 def check_form(form):
@@ -1923,10 +1999,10 @@ async def test_the_real_client_registers_everything(bot):
     assert command.to_dict(client.tree)["name"] == "mulligan"
     patterns = client._connection._view_store._dynamic_items
     s = draft(bot)
-    views = [vote_view(5), render(bot, s, press(bot).user)[1]]
+    views = [vote_view(5), render(bot, s, press(bot).user)]
     views += [closing_view(3), summary_view(3)]
     in_forum = draft(bot, channel_id=bot.forum.id)
-    views.append(render(bot, in_forum, press(bot).user)[1])
+    views.append(render(bot, in_forum, press(bot).user))
     assert picker_in(views[-1])
     extra = [
         "mull:recent:1:0a1b2c3d",
@@ -1936,7 +2012,7 @@ async def test_the_real_client_registers_everything(bot):
     ]
     extra += ["mull:deal:1:post:8:2:1:16:0a1b2c:ended", "mull:swaps:1:8:2:1"]
     extra += ["mull:page:details:prev:7:99", "mull:page:voters:next:7:1", "mull:pages:details"]
-    ids = [i.custom_id for view in views for i in view.children] + extra
+    ids = [i.custom_id for view in views for i in parts(view)] + extra
     for custom_id in ids:
         assert sum(bool(p.fullmatch(custom_id)) for p in patterns) == 1
     assert client.intents.value == discord.Intents(guilds=True).value
@@ -2067,7 +2143,7 @@ async def pick(bot, set_id, value, user_id=OWNER):
 
 
 def picker_in(view):
-    return next((i.item for i in view.children if isinstance(i, PlacePicker)), None)
+    return next((i.item for i in parts(view) if isinstance(i, PlacePicker)), None)
 
 
 async def start_in(bot, channel):
@@ -2094,8 +2170,9 @@ async def test_starting_in_a_forum_post_offers_that_post_first(bot):
         ("UW Momo", True),
         ("Mono Red", False),
     ]
-    assert fields(shown["embed"])["Where"] == f"In the post <#{post.id}>"
-    assert "**Post hands**" in shown["embed"].description
+    # That post keeps its name, so only the decks' names can be changed.
+    assert rows(shown["view"])["Names and time"] == f"In the post <#{post.id}>\n3 days to vote"
+    assert "**Post hands**" in text_of(shown["view"])
     assert len(shown["view"].to_components()) == 5
 
     await pick(bot, s.id, "new")
@@ -2130,8 +2207,10 @@ async def test_hands_go_into_an_existing_forum_post(bot):
 
 async def test_a_new_forum_post_starts_with_the_intro(bot):
     s = draft(bot, channel_id=bot.forum.id, pre_total=2)
-    embed, view = render(bot, s, press(bot).user)
-    assert "**Create post**" in embed.description and "Name of the new post" in fields(embed)
+    view = render(bot, s, press(bot).user)
+    assert "**Create post**" in text_of(view)
+    where = rows(view)["Names, post and time"]
+    assert where == f"Post: {name_for(s)}\nIn <#{bot.forum.id}> · 3 days to vote"
     await button("create", s.id).callback(press(bot))
     await bot.poster.post(s.id)
     [thread] = bot.forum.threads
@@ -2164,13 +2243,13 @@ async def test_a_forum_that_requires_a_tag_asks_for_one(bot):
     tags = [(1, "Testing", False), (2, "Official", True)]
     bot.forum = make_forum(bot.guild, tags=tags, require_tag=True)
     s = draft(bot, channel_id=bot.forum.id)
-    embed, view = render(bot, s, press(bot).user)
-    assert "needs a tag" in fields(embed)["⛔ Fix before posting"]
+    view = render(bot, s, press(bot).user)
+    assert "needs a tag" in rows(view)["⛔ Fix before posting"]
     options = picker_in(view).options
     assert [(o.label, o.default) for o in options] == [("New post, tagged Testing", False)]
     await pick(bot, s.id, options[0].value)
     s = bot.store.get(s.id)
-    assert "⛔ Fix before posting" not in fields(render(bot, s, press(bot).user)[0])
+    assert "⛔ Fix before posting" not in rows(render(bot, s, press(bot).user))
     await button("create", s.id).callback(press(bot))
     await bot.poster.post(s.id)
     assert [t.name for t in bot.forum.made_with["applied_tags"]] == ["Testing"]
@@ -2178,8 +2257,8 @@ async def test_a_forum_that_requires_a_tag_asks_for_one(bot):
 
     bot.forum = make_forum(bot.guild, tags=tags[1:], require_tag=True)
     s = draft(bot, channel_id=bot.forum.id)
-    embed, view = render(bot, s, press(bot).user)
-    assert "only moderators" in fields(embed)["⛔ Fix before posting"] and not picker_in(view)
+    view = render(bot, s, press(bot).user)
+    assert "only moderators" in rows(view)["⛔ Fix before posting"] and not picker_in(view)
 
 
 async def test_changing_the_channel_forgets_the_post(bot):
@@ -2198,7 +2277,7 @@ async def test_forum_permissions_and_locked_posts(bot):
     s = draft(bot, channel_id=bot.forum.id, thread_id=post.id)
 
     def problem(s=s):
-        return fields(render(bot, s, press(bot).user)[0]).get("⛔ Fix before posting", "")
+        return rows(render(bot, s, press(bot).user)).get("⛔ Fix before posting", "")
 
     def allow(who, **changes):
         perms = discord.Permissions.all_channel()
@@ -2249,8 +2328,8 @@ async def test_only_posts_of_the_chosen_forum_can_be_picked(bot):
     options = picker_in(it.edit_original_response.call_args.kwargs["view"]).options
     assert options[1].label == "Old deck" and options[1].default
     bot.store.update(s.id, thread_id=elsewhere.id)
-    embed, _ = render(bot, bot.store.get(s.id), press(bot).user)
-    assert "Choose a post in" in fields(embed)["⛔ Fix before posting"]
+    view = render(bot, bot.store.get(s.id), press(bot).user)
+    assert "Choose a post in" in rows(view)["⛔ Fix before posting"]
 
 
 async def test_the_post_menu_keeps_to_discords_limits(bot):
@@ -2260,13 +2339,13 @@ async def test_the_post_menu_keeps_to_discords_limits(bot):
     chosen = bot.forum.threads[0]
     s = draft(bot, channel_id=bot.forum.id, thread_id=chosen.id)
     posts = await recent_posts(bot.forum)
-    embed, view = render(bot, s, press(bot).user, posts=posts)
+    view = render(bot, s, press(bot).user, posts=posts)
     options = picker_in(view).options
     assert len(options) == 25 and sum(o.default for o in options) == 1
     assert options[1].value == str(chosen.id) and options[1].default
     assert options[2].label.startswith("38 ")  # then the one used last
     assert not {"01", "39"} & {o.label[:2] for o in options[2:]}
-    assert "can't list every post" in fields(embed)["⚠️ Please check"]
+    assert "can't list every post" in rows(view)["⚠️ Please check"]
 
 
 @pytest.mark.parametrize("trouble", ["refused", "network", "slow"])
@@ -2295,8 +2374,8 @@ async def test_tags_count_towards_the_menus_limit(bot):
     s = draft(bot, channel_id=bot.forum.id)
 
     async def notes():
-        embed, _ = render(bot, s, press(bot).user, posts=await recent_posts(bot.forum))
-        return fields(embed).get("⚠️ Please check", "")
+        view = render(bot, s, press(bot).user, posts=await recent_posts(bot.forum))
+        return rows(view).get("⚠️ Please check", "")
 
     assert "every post" not in await notes()
     forum_post(bot, "One more")
@@ -2339,10 +2418,10 @@ async def test_archived_posts_are_offered_after_the_active_ones(bot):
     assert [t.name for t in await recent_posts(bot.forum)] == ["New", "Old"]
     new.auto_archive_duration = 24 * 60
     s = draft(bot, channel_id=bot.forum.id, thread_id=new.id)
-    embed, _ = render(bot, s, press(bot).user)
-    assert "archives this post after 1 day" in fields(embed)["⚠️ Please check"]
+    view = render(bot, s, press(bot).user)
+    assert "archives this post after 1 day" in rows(view)["⚠️ Please check"]
     s = draft(bot, channel_id=bot.forum.id, thread_id=new.id, vote_hours=24)
-    assert "⚠️ Please check" not in fields(render(bot, s, press(bot).user)[0])
+    assert "⚠️ Please check" not in rows(render(bot, s, press(bot).user))
 
 
 async def test_which_channels_can_hold_a_set(bot):
@@ -2350,8 +2429,8 @@ async def test_which_channels_can_hold_a_set(bot):
     assert set(kinds) == {discord.ChannelType.text, discord.ChannelType.forum}
     s = draft(bot, channel_id=bot.forum.id)
     bot.forum.type = discord.ChannelType.media
-    embed, view = render(bot, s, press(bot).user)
-    assert "text channel or a forum" in fields(embed)["⛔ Fix before posting"]
+    view = render(bot, s, press(bot).user)
+    assert "text channel or a forum" in rows(view)["⛔ Fix before posting"]
     assert picker_in(view) is None
 
 
@@ -2510,12 +2589,111 @@ def test_embed_links_is_not_blamed_for_missing_send_messages():
 
 async def test_the_panel_has_the_same_order_everywhere(bot):
     def order(channel_id):
-        view = render(bot, draft(bot, channel_id=channel_id), press(bot).user)[1]
-        return [row["components"][0]["custom_id"].split(":")[1:3] for row in view.to_components()]
+        view = render(bot, draft(bot, channel_id=channel_id), press(bot).user)
+        _, *below = view.to_components()  # the box comes first
+        return [row["components"][0]["custom_id"].split(":")[1:3] for row in below]
 
     text, forum = ([a if a != "panel" else b for a, b in order(c)] for c in (CHANNEL, bot.forum.id))
-    assert text == ["channel", "turns", "names", "create"]
-    assert forum == ["channel", "place", "turns", "names", "create"]
+    assert text == ["channel", "turns", "create"]
+    assert forum == ["channel", "place", "turns", "create"]
+
+
+def changes(view):
+    """What each button in the box changes, by the heading beside it."""
+    sections = [i for i in view.walk_children() if isinstance(i, discord.ui.Section)]
+    return {
+        s.children[0].content.split("**")[1]: (s.accessory.item.label, s.accessory.action)
+        for s in sections
+    }
+
+
+async def test_every_setting_has_its_button_beside_it(bot):
+    who = press(bot).user
+    view = render(bot, draft(bot, pre_total=8, pre_six=2), who)
+    assert changes(view) == {
+        "Preboard: 8 hands": ("Change", "pre"),
+        "Postboard hands": ("Add sideboarding", "board"),
+        "Deck": ("Change", "deck"),
+        "Names, thread and time": ("Change", "names"),
+    }
+    assert rows(view)["Preboard"] == "6 at 7 cards, 2 at 6, 0 at 5"
+    s = draft(bot, board_text=SWAPS, pre_total=0, post_total=1)
+    view = render(bot, s, who)
+    assert changes(view) == {
+        "Preboard": ("Change", "pre"),
+        "Postboard: 1 hand": ("Change", "post"),
+        "Sideboarding": ("Change", "board"),
+        "Deck": ("Change", "deck"),
+        "Names, thread and time": ("Change", "names"),
+    }
+    assert rows(view)["Preboard"] == "No hands" and rows(view)["Sideboarding"] == "1 out, 1 in"
+    assert "```\n-1 Get Lost\n+1 Seam Rip\n```" in text_of(view)
+    where = rows(view)["Names, thread and time"]
+    assert where == f"Thread: {name_for(s)}\nIn <#{CHANNEL}> · 3 days to vote"
+    same = render(bot, draft(bot, board_text=DECK.split("\n\n")[0], post_total=1), who)
+    assert rows(same)["Sideboarding"] == "No changes" and "```" not in text_of(same)
+
+
+async def test_mistakes_come_right_after_the_deck_names(bot):
+    s = draft(bot, board_text="-1 Momo\n-1 Get Lost\n+1 Seam Rip", post_total=8)
+    view = render(bot, s, press(bot).user)
+    texts = text_of(view).split("\n")
+    assert texts[:2] == ["### UW Momo v GW Offense", "**⛔ Fix before posting**"]
+    assert "Nothing is posted" not in text_of(view) and create_disabled(view)
+    assert rows(view)["Sideboarding"] == "Needs fixing"
+    assert view.children[0].accent_colour == 0xDD2E44
+
+
+def on_discord(it, view):
+    """The interaction's message, as Discord would send it back."""
+    layout = isinstance(view, discord.ui.LayoutView)
+    made = [discord.components._component_factory(c) for c in view.to_components()]
+    flags = discord.MessageFlags(components_v2=layout)
+    it.message = SimpleNamespace(id=1, flags=flags, components=made, embeds=[])
+
+
+async def test_after_a_restart_everything_on_the_setup_messages_still_works(bot, monkeypatch):
+    client = MulliganBot(Config("token"), bot.conn)
+    client.register()
+    store = client._connection._view_store
+    forum_post(bot)
+    s = draft(bot, channel_id=bot.forum.id, board_text=SWAPS, post_total=8)
+    bot.forum.perms["me"] = discord.Permissions(view_channel=True)  # shows Check again
+    done = []
+
+    async def pressed(self, interaction):
+        done.append(self.custom_id)
+
+    for kind in (ChannelPicker, PlacePicker, TurnsPicker, PanelButton, ResumeButton):
+        monkeypatch.setattr(kind, "pressed", pressed)
+    old = discord.ui.View(timeout=None)  # a button from before this layout
+    old.add_item(button("post", s.id))
+    resume = only_text("Stopped.", ResumeButton(s.id), layout=True)["view"]
+    who = press(bot).user
+    for view in (render(bot, s, who), panel.render_next(s, []), resume, old):
+        ids, done[:] = [i.custom_id for i in parts(view)], []
+        for item in parts(view):
+            it = press(bot)
+            on_discord(it, view)
+            kind = item.item.type.value
+            it.data = {"custom_id": item.custom_id, "component_type": kind, "values": []}
+            it.data["resolved"] = {}
+            store.dispatch_dynamic_items(kind, item.custom_id, it)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert done == ids and ids
+
+
+async def test_a_setup_message_from_before_this_layout_changes_to_it(bot):
+    """Discord refuses the new layout next to normal text or an embed, so those have to go."""
+    s = draft(bot, board_text=SWAPS, post_total=8)
+    for action in ("menu", "overview", "check", "cancel"):
+        it = press(bot)
+        await button(action, s.id).callback(it)
+        new = it.edit_original_response.call_args.kwargs
+        assert new["content"] is new["embed"] is None
+        assert isinstance(new["view"], discord.ui.LayoutView)
+    assert text_of(new["view"]) == "Cancelled. Nothing was posted." and not parts(new["view"])
 
 
 async def test_no_hand_is_all_lands_from_the_panel_or_from_more_hands(bot):
@@ -2549,7 +2727,7 @@ async def test_more_preboard_hands_look_up_cards_that_could_not_be_before(bot):
 async def test_a_list_over_the_limits_is_not_looked_up_or_posted(bot):
     big = "\n".join(f"2 Card {i}" for i in range(130))
     shown = await start(bot, press(bot), cards=big)
-    assert "260 cards. The limit is 250" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert "260 cards. The limit is 250" in rows(shown["view"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     bot.cards._fetch.assert_not_called()
     await button("create", 1).callback(press(bot))
@@ -2565,7 +2743,7 @@ async def test_a_list_over_the_limits_is_not_looked_up_or_posted(bot):
     it = press(bot)
     await fill(form_for("board", bot.store.get(1)), it, cards=big)
     shown = it.edit_original_response.call_args.kwargs
-    assert "postboard list has 260 cards" in fields(shown["embed"])["⛔ Fix before posting"]
+    assert "postboard list has 260 cards" in rows(shown["view"])["⛔ Fix before posting"]
     assert create_disabled(shown["view"])
     bot.cards._fetch.assert_not_called()
 
