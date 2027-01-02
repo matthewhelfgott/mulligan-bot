@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import secrets
 import time
@@ -797,7 +798,9 @@ class ListsForm(Form):
         s = await own_draft(interaction, self.set_id)
         if s is None:
             return
-        values = board_values(s, self.swaps.component.value)
+        # A picked deck starts afresh, with the usual postboard hands if it has sideboarding.
+        before = dataclasses.replace(s, board_text="") if self.name else s
+        values = board_values(before, self.swaps.component.value)
         if self.name:
             values["deck_name"] = " ".join(self.name.component.value.split()) or s.deck_name
             if s.deck_text.strip():  # a name they gave the thread was for the other deck

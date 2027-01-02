@@ -425,3 +425,24 @@ async def test_after_a_restart_discord_py_finds_the_menu(bot, monkeypatch):
     for _ in range(5):
         await asyncio.sleep(0)
     assert done == [(1, [str(set_id)])]
+
+
+@pytest.mark.parametrize("chosen", [0, 3])
+async def test_another_deck_gets_the_usual_postboard_hands(bot, chosen):
+    first, other = posted(bot), posted(bot, OTHER, deck_name="Izzet")
+    draft_id, _ = await first_page(bot)
+    form = form_of(await pick(bot, draft_id, first))
+    await fill(form, press(bot), name="UW Momo", cards=DECK, swaps=SWAPS)
+    bot.store.edit_draft(draft_id, post_total=chosen)
+
+    # Changing the same deck keeps the number that was chosen.
+    form = form_for("second", bot.store.get(draft_id))
+    await fill(form, press(bot), cards=DECK + "\n1 Opt", swaps=SWAPS + "\n")
+    await fill(form_for("deck", bot.store.get(draft_id)), press(bot), cards=DECK)
+    assert bot.store.get(draft_id).post_total == chosen
+
+    form = form_of(await pick(bot, draft_id, other))
+    swaps = "-1 Negate\n+1 Seam Rip"
+    await fill(form, press(bot), name="Izzet", cards=OTHER, swaps=swaps)
+    s = bot.store.get(draft_id)
+    assert s.post == s.pre and s.post_total == 8
