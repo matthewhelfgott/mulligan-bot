@@ -733,6 +733,8 @@ async def test_the_owner_gets_a_dm_when_the_panel_is_gone(bot):
     assert "not allowed" in bot.dms.call_args.args[0]
     assert bot.dms.call_args.kwargs["silent"] is True
     assert bot.store.get(set_id).status == "paused"
+    view = bot.dms.call_args.kwargs["view"]
+    assert labels(view) == ["Resume"] and isinstance(view, discord.ui.View)
 
 
 async def test_a_network_error_while_telling_the_owner_is_harmless(bot):
@@ -1926,7 +1928,7 @@ async def test_the_fullest_panel_shows_its_mistakes_whole(bot):
     bot.forum = make_forum(bot.guild, tags=[(1, "x", False)], require_tag=True)
     s = draft(bot, "\n".join([*main, "", "Sideboard", *side]), channel_id=bot.forum.id,
               board_text="\n".join(swaps), deck_name="*" * 60, opponent="_" * 60,
-              thread_name="~" * 100, post_total=3)  # fmt: skip
+              thread_name="~" * 100, pre_total=999, post_total=999)  # fmt: skip
     bot.cards.unknown = lambda names: [*names]
     view = render(bot, s, press(bot).user, looked_up=False)
     check_layout(view)
@@ -2632,6 +2634,22 @@ async def test_every_setting_has_its_button_beside_it(bot):
     assert where == f"Thread: {name_for(s)}\nIn <#{CHANNEL}> · 3 days to vote"
     same = render(bot, draft(bot, board_text=DECK.split("\n\n")[0], post_total=1), who)
     assert rows(same)["Sideboarding"] == "No changes" and "```" not in text_of(same)
+
+
+async def test_names_are_shown_as_typed(bot):
+    s = draft(bot, deck_name="*a*", opponent="_b_", thread_name="~~c~~")
+    title = r"\*a\* v \_b\_"
+    text = text_of(render(bot, s, press(bot).user))
+    assert f"### {title}\n" in text and r"Thread: \~\~c\~\~" in text
+    assert text_of(panel.render_next(s, [])).startswith(f"-# {title}\n")
+
+
+async def test_a_channel_problem_is_never_cut_off(bot):
+    swaps = "\n".join(f"-1 Nothing like this card {i}" for i in range(40))
+    s = draft(bot, board_text=f"{swaps}\n+1 Seam Rip", post_total=1)
+    bot.channel.perms["me"] = discord.Permissions(view_channel=True)
+    fix = rows(render(bot, s, press(bot).user))["⛔ Fix before posting"]
+    assert "Create Public Threads" in fix and fix.endswith("…")
 
 
 async def test_mistakes_come_right_after_the_deck_names(bot):

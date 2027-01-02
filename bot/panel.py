@@ -53,9 +53,9 @@ _TURNS = {
 }
 _ASK_TIMEOUT_S = 5
 MAX_OPTIONS = 25  # Discord's limit for a menu
-# The panel's texts can have 4,000 characters together. These are for its four long parts, which
-# leaves enough for the rest with the longest names.
-_LONG_TEXTS, _LONG_TEXT = 3000, 900
+# For each long part of the panel. All its text can have 4,000 characters together. The four parts
+# are never all this long, since the sideboarding isn't listed while it has mistakes.
+_LONG_TEXT = 900
 _BLUE, _RED = 0x5865F2, 0xDD2E44
 _GREY, _GREEN = discord.ButtonStyle.secondary, discord.ButtonStyle.success
 _LIST_MAX = 3000  # a form's texts can have 4,000 characters together
@@ -197,7 +197,7 @@ def render(
     channel = member.guild.get_channel(s.channel_id)
     channel_trouble = channel_problem(channel, member, s.thread_id, s.tag_id)
     if channel_trouble:
-        problems.append(channel_trouble)
+        problems.insert(0, channel_trouble)  # never cut off behind a long list
     warnings = list(check.warnings)
     names = {c.name: None for c in deck.main}
     if post:
@@ -209,15 +209,13 @@ def render(
     if is_forum(channel):
         warnings += forum_warnings(s, channel, posts)
 
-    # What has to be fixed gets its room first, and what was filled in gets what is left.
     fix = f"**⛔ Fix before posting**\n{_notes(problems)}" if problems else ""
     please = f"**⚠️ Please check**\n{_notes(warnings)}" if warnings else ""
     swaps = swap_lines(post.outs, post.ins) if post and not post.problems else ""
     swaps = block(swaps, _LONG_TEXT) if swaps else ""
     filled_in = ""
     if post and post.filled_in:
-        room = min(_LONG_TEXT, _LONG_TEXTS - len(fix) - len(please) - len(swaps))
-        filled_in = f"**Names I filled in**\n{filled_in_text(post, room)}"
+        filled_in = f"**Names I filled in**\n{filled_in_text(post, _LONG_TEXT)}"
 
     box = discord.ui.Container(accent_colour=_RED if problems else _BLUE)
 

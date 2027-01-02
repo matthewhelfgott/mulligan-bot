@@ -371,7 +371,7 @@ explaining how to export and paste.
 - The setup messages use Discord's newer layout (`LayoutView`), which allows a button beside a text. A message
   can change to it but never back to normal text or an embed, so progress and Cancelled use it there too. After
   going back to a version from before it, setups that are open have to be started again. All the text of such a
-  message can have 4,000 characters. Mistakes get their room first.
+  message can have 4,000 characters.
 - User text can't mention anyone or break formatting, and voters' and card names can't add
   links. Long names are cut to fit.
 - Tables: `sets` (deck, matchup, lists, settings, thread, status, end time), `batches` (board, seed,
